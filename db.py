@@ -145,7 +145,10 @@ def create_room(code, path=None):
         return room["id"]
 
 
-def join_room(code, player_name, path=None):
+def join_room(code, player_name, path=None, side=None):
+    slots = [slot for slot in SLOTS if side is None or slot[0] == side]
+    if not slots:
+        raise ValueError(f"unknown side: {side!r}")
     with transaction(path) as conn:
         room = _room(conn, code)
         if room is None or room["status"] == "closed":
@@ -153,7 +156,7 @@ def join_room(code, player_name, path=None):
         player_id = _player_id(conn, player_name)
         if player_id in (room["left_player_id"], room["right_player_id"]):
             raise AlreadyInRoomError(f"{player_name} is already in room {code}")
-        for side, column in SLOTS:
+        for side, column in slots:
             if room[column] is None:
                 conn.execute(
                     f"UPDATE rooms SET {column} = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",

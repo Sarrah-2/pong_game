@@ -40,7 +40,7 @@ def in_play(state=None, **ball):
 
 
 def test_game_module_has_no_networking_or_db_imports():
-    forbidden = {"websockets", "asyncio", "sqlite3", "db", "server", "streamlit", "socket", "http", "urllib"}
+    forbidden = {"websockets", "asyncio", "sqlite3", "db", "server", "game_server", "streamlit", "socket", "http", "urllib"}
     tree = ast.parse(Path(game.__file__).read_text(encoding="utf-8"))
     imported = set()
     for node in ast.walk(tree):

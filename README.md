@@ -3,7 +3,7 @@
 Two-player online Pong built with Streamlit, a Python `websockets` game server, and SQLite.
 
 - **Streamlit** (`app.py`) serves the lobby, the embedded game board, a leaderboard, and recent matches.
-- **Game server** (`server.py`) is authoritative: it runs every match at 60 Hz and broadcasts state to both players.
+- **Game server** (`game_server.py`) is authoritative: it keeps rooms in memory, runs every match at 60 ticks per second, and sends the state to both players 30 times per second.
 - **SQLite** (`pong.db`) stores players, rooms, and match results only.
 
 ## Setup
@@ -21,7 +21,7 @@ pip install -r requirements.txt
 Start the game server and the Streamlit app in two terminals:
 
 ```bash
-python server.py
+python game_server.py
 ```
 
 ```bash
@@ -60,7 +60,7 @@ To play across machines, run the server with `PONG_HOST=0.0.0.0` and start Strea
 | File | Role |
 | --- | --- |
 | `game.py` | Pure functions over an immutable `GameState`: paddle and ball movement, wall bounces, paddle collisions, scoring (no networking or DB code) |
-| `server.py` | WebSocket server: rooms, tick loop, input handling, match results |
+| `game_server.py` | asyncio WebSocket server on port 8765: in-memory rooms, first player left / second right, 60 Hz game loop, 30 Hz state updates, match results |
 | `db.py` | SQLite access for `players`, `rooms`, `matches` |
 | `protocol.py` | Shared input names and name/room validation |
 | `app.py` | Streamlit UI |

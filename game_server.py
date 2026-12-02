@@ -14,13 +14,16 @@ from protocol import DIRECTIONS, INPUT_READY, normalize_name, normalize_room
 HOST = os.environ.get("PONG_HOST", "localhost")
 PORT = int(os.environ.get("PONG_PORT", "8765"))
 TICK_RATE = 60
+BROADCAST_RATE = 30
 TICK = 1 / TICK_RATE
+TICKS_PER_BROADCAST = TICK_RATE // BROADCAST_RATE
+MAX_LAG = 0.25
 MAX_MESSAGE_SIZE = 256
 
 POLICY_VIOLATION = 1008
 TRY_AGAIN_LATER = 1013
 
-log = logging.getLogger("pong.server")
+log = logging.getLogger("pong.game_server")
 
 
 class Seat:
@@ -48,6 +51,12 @@ class Room:
     def is_empty(self):
         return not self.seats
 
+    def free_side(self):
+        for side in game.SIDES:
+            if side not in self.seats:
+                return side
+        return None
+
     def status(self):
         if self.running:
             return "playing"
@@ -74,7 +83,7 @@ class Room:
         }
 
 
-class PongServer:
+class GameServer:
     def __init__(self):
         self.rooms = {}
 
@@ -87,19 +96,22 @@ class PongServer:
         if error:
             await reject(websocket, POLICY_VIOLATION, error)
             return
+        room = self.rooms.get(code)
+        side = room.free_side() if room is not None else game.LEFT
+        if side is None:
+            await reject(websocket, TRY_AGAIN_LATER, f"Room {code} is full")
+            return
         try:
-            joined = db.join_room(code, name)
+            joined = db.join_room(code, name, side=side)
         except db.RoomFullError as exc:
             await reject(websocket, TRY_AGAIN_LATER, str(exc))
             return
         except db.RoomError as exc:
             await reject(websocket, POLICY_VIOLATION, str(exc))
             return
-        room = self.rooms.get(code)
         if room is None:
             room = Room(code, joined["room_id"])
             self.rooms[code] = room
-        side = joined["side"]
         room.seats[side] = Seat(websocket, joined["player_id"], name)
         log.info("%s joined room %s as %s", name, code, side)
 
@@ -149,12 +161,19 @@ class PongServer:
     async def run_match(self, room):
         loop = asyncio.get_running_loop()
         next_tick = loop.time()
+        ticks = 0
         try:
+            self.broadcast(room)
             while not room.game.is_over:
                 room.game = game.step(room.game, TICK, random_serve_angle())
-                self.broadcast(room)
+                ticks += 1
+                if ticks % TICKS_PER_BROADCAST == 0:
+                    self.broadcast(room)
                 next_tick += TICK
-                await asyncio.sleep(max(0.0, next_tick - loop.time()))
+                now = loop.time()
+                if now - next_tick > MAX_LAG:
+                    next_tick = now
+                await asyncio.sleep(max(0.0, next_tick - now))
             self.finish_match(room)
         except Exception:
             log.exception("match loop crashed in room %s", room.code)
@@ -232,14 +251,23 @@ async def reject(websocket, code, reason):
         await websocket.close(code, reason)
 
 
+async def start(host=HOST, port=PORT):
+    server = GameServer()
+    ws_server = await websockets.serve(server.handler, host, port, max_size=MAX_MESSAGE_SIZE)
+    return server, ws_server
+
+
 async def main():
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     db.init_db()
     db.close_stale_rooms()
-    server = PongServer()
-    async with websockets.serve(server.handler, HOST, PORT, max_size=MAX_MESSAGE_SIZE):
-        log.info("pong server listening on ws://%s:%s", HOST, PORT)
+    _, ws_server = await start()
+    log.info("game server listening on ws://%s:%s (%s ticks/s, %s updates/s)", HOST, PORT, TICK_RATE, BROADCAST_RATE)
+    try:
         await asyncio.Future()
+    finally:
+        ws_server.close()
+        await ws_server.wait_closed()
 
 
 if __name__ == "__main__":

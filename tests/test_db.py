@@ -75,6 +75,15 @@ class JoinRoomTest(DatabaseTestCase):
         row = self.room_row("ROOM1")
         self.assertEqual((row["left_player_id"], row["right_player_id"]), (alice["player_id"], bob["player_id"]))
 
+    def test_join_specific_side(self):
+        bob = db.join_room("ROOM1", "Bob", self.path, side="right")
+        self.assertEqual(bob["side"], "right")
+        with self.assertRaises(db.RoomFullError):
+            db.join_room("ROOM1", "Carol", self.path, side="right")
+        self.assertEqual(db.join_room("ROOM1", "Alice", self.path, side="left")["side"], "left")
+        with self.assertRaises(ValueError):
+            db.join_room("ROOM1", "Dan", self.path, side="middle")
+
     def test_third_player_is_rejected(self):
         db.join_room("ROOM1", "Alice", self.path)
         db.join_room("ROOM1", "Bob", self.path)
