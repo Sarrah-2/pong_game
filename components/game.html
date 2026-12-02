@@ -113,6 +113,7 @@
   let winningScore = null;
   let state = null;
   let fatal = null;
+  let departure = null;
   let sent = "none";
   const pressed = new Set();
 
@@ -139,10 +140,15 @@
     } else if (message.type === "state") {
       const wasActive = state && activeStatuses.has(state.status);
       state = message;
+      if (opponent()) departure = null;
       if (!wasActive && activeStatuses.has(state.status)) {
         sent = "none";
         syncDirection();
       }
+    } else if (message.type === "opponent_left") {
+      departure = { name: message.name, side: message.side, result: message.result };
+      pressed.clear();
+      syncDirection();
     } else if (message.type === "error") {
       fatal = message.message;
     }
@@ -227,6 +233,7 @@
     if (fatal) return fatal;
     if (!state) return "Connecting to room " + settings.room + "…";
     const game = state.game;
+    if (departure && state.status === "waiting") return "Opponent disconnected";
     if (state.status === "waiting") return "Room " + state.room;
     if (state.status === "ready_check") return "Ready check";
     if (state.status === "countdown") return "Starting…";
@@ -274,6 +281,7 @@
     if (state.status === "countdown") {
       return { dim: 0.35, lines: [[String(Math.max(1, Math.ceil(game.countdown))), 140, colors.you], ["Get ready!", 24, colors.text]] };
     }
+    if (departure && state.status === "waiting") return departureOverlay(game);
     if (game && game.winner && (state.status === "finished" || state.status === "waiting")) {
       const names = { left: state.players.left ? state.players.left.name : "Left", right: state.players.right ? state.players.right.name : "Right" };
       const score = names.left + "  " + game.paddles.left.score + " – " + game.paddles.right.score + "  " + names.right + (game.forfeited ? "  (forfeit)" : "");
@@ -292,6 +300,28 @@
     const waitingOn = me() && me().ready && opponent() ? "Waiting for " + opponent().name + "…" : "Press Space or click Ready";
     const target = game ? game.winning_score : winningScore;
     return { lines: [[target ? "First to " + target + " wins" : "Get ready", 30, colors.text], [waitingOn, 20, colors.muted]] };
+  }
+
+  function playerName(which) {
+    const player = state && state.players[which];
+    if (player) return player.name;
+    return which === side ? settings.name : which === "left" ? "Left" : "Right";
+  }
+
+  function departureOverlay(game) {
+    const names = { left: playerName("left"), right: playerName("right") };
+    names[departure.side] = departure.name;
+    const lines = [[departure.name + (departure.result === "none" ? " left the room" : " disconnected"), 44, colors.text]];
+    if (departure.result === "cancelled") {
+      lines.push(["The match was cancelled before it started", 22, colors.muted]);
+    } else if (game && game.winner) {
+      const won = departure.result === "forfeit" || game.winner === side;
+      const verdict = departure.result === "forfeit" ? "You win by forfeit" : won ? "You won" : names[game.winner] + " won";
+      lines.push([verdict, 30, won ? colors.ready : colors.text]);
+      lines.push([names.left + "  " + game.paddles.left.score + " – " + game.paddles.right.score + "  " + names.right, 22, colors.text]);
+    }
+    lines.push(["Waiting for a new opponent · room " + state.room, 18, colors.muted]);
+    return { lines };
   }
 
   function drawCourt() {

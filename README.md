@@ -48,7 +48,11 @@ Open the Streamlit URL in two browser windows (or on two machines):
 - Every match starts with a **3-second countdown**; after each point the ball is re-served after 1 second toward the player who conceded.
 - When a match ends, both players see the winner and final score. Press **Space** or click **Rematch**; the rematch starts once both players accept.
 - Every finished match (including rematches) is saved to the database and shows up on the **Leaderboard** page (use **Refresh** to pick up matches that just finished).
-- If a player leaves mid-match, the other player wins by forfeit, and that result is saved too.
+- If a player disconnects (closes the tab, leaves the room, or loses their connection), the other player sees a message:
+  - **during a match:** the match ends and the remaining player wins by forfeit; the result is saved.
+  - **during the 3-second countdown:** the match is cancelled and nothing is saved.
+  - **before or after a match:** nothing changes in the results.
+- The remaining player keeps the room and a new opponent can join it. Lost connections are detected within about 10 seconds. A room is removed from the server as soon as its last player leaves.
 
 ## Configuration
 

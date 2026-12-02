@@ -19,6 +19,8 @@ TICK = 1 / TICK_RATE
 TICKS_PER_BROADCAST = TICK_RATE // BROADCAST_RATE
 MAX_LAG = 0.25
 MAX_MESSAGE_SIZE = 256
+PING_INTERVAL = 5
+PING_TIMEOUT = 5
 
 POLICY_VIOLATION = 1008
 TRY_AGAIN_LATER = 1013
@@ -42,6 +44,7 @@ class Room:
         self.game = None
         self.match_players = None
         self.task = None
+        self.cancelled = False
 
     @property
     def running(self):
@@ -114,6 +117,8 @@ class GameServer:
         if room is None:
             room = Room(code, joined["room_id"])
             self.rooms[code] = room
+        elif not room.running:
+            room.game = None
         room.seats[side] = Seat(websocket, joined["player_id"], name)
         log.info("%s joined room %s as %s", name, code, side)
 
@@ -168,6 +173,7 @@ class GameServer:
             countdown=self.countdown,
         )
         room.match_players = {side: seat.player_id for side, seat in room.seats.items()}
+        room.cancelled = False
         db.set_room_status(room.room_id, "playing")
         room.task = asyncio.create_task(self.run_match(room))
         log.info("match started in room %s", room.code)
@@ -178,7 +184,7 @@ class GameServer:
         ticks = 0
         try:
             self.broadcast(room)
-            while not room.game.is_over:
+            while not room.game.is_over and not room.cancelled:
                 room.game = game.step(room.game, TICK, random_serve_angle())
                 ticks += 1
                 if ticks % TICKS_PER_BROADCAST == 0:
@@ -188,7 +194,11 @@ class GameServer:
                 if now - next_tick > MAX_LAG:
                     next_tick = now
                 await asyncio.sleep(max(0.0, next_tick - now))
-            self.finish_match(room)
+            if room.cancelled:
+                room.game = None
+                log.info("match cancelled in room %s before it started", room.code)
+            else:
+                self.finish_match(room)
         except Exception:
             log.exception("match loop crashed in room %s", room.code)
         finally:
@@ -229,13 +239,30 @@ class GameServer:
         db.leave_room(room.room_id, seat.player_id)
         for remaining in room.seats.values():
             remaining.ready = False
+        result = self.end_match_for(room, side)
+        self.notify_opponent_left(room, seat, side, result)
         if room.running:
-            room.game = game.forfeit(room.game, side)
             return
         if room.is_empty:
             self.close_room(room)
         else:
             self.broadcast(room)
+
+    def end_match_for(self, room, side):
+        if not room.running or room.game.is_over:
+            return "none"
+        if room.cancelled or room.game.countdown > 0:
+            room.cancelled = True
+            return "cancelled"
+        room.game = game.forfeit(room.game, side)
+        return "forfeit"
+
+    def notify_opponent_left(self, room, seat, side, result):
+        if room.is_empty:
+            return
+        log.info("telling room %s that %s left (%s)", room.code, seat.name, result)
+        message = json.dumps({"type": "opponent_left", "name": seat.name, "side": side, "result": result})
+        websockets.broadcast([remaining.websocket for remaining in room.seats.values()], message)
 
     def close_room(self, room):
         if self.rooms.get(room.code) is room:
@@ -275,7 +302,14 @@ async def reject(websocket, code, reason):
 
 async def start(host=HOST, port=PORT, **options):
     server = GameServer(**options)
-    ws_server = await websockets.serve(server.handler, host, port, max_size=MAX_MESSAGE_SIZE)
+    ws_server = await websockets.serve(
+        server.handler,
+        host,
+        port,
+        max_size=MAX_MESSAGE_SIZE,
+        ping_interval=PING_INTERVAL,
+        ping_timeout=PING_TIMEOUT,
+    )
     return server, ws_server
 
 

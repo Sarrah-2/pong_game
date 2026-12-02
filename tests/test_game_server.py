@@ -163,24 +163,157 @@ def test_both_players_receive_the_same_state():
     run_with_server(scenario)
 
 
-def test_leaving_mid_match_forfeits_and_saves_result():
+async def next_message(ws, kind, predicate=lambda message: True):
+    while True:
+        message = json.loads(await ws.recv())
+        if message["type"] == kind and predicate(message):
+            return message
+
+
+async def wait_until(condition, timeout=2.0):
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    while not condition():
+        assert loop.time() < deadline, "condition not met in time"
+        await asyncio.sleep(0.01)
+
+
+def test_disconnect_mid_match_tells_opponent_and_saves_forfeit():
     async def scenario(server, url):
         left, right, _ = await start_match(url)
+        await next_state(left, lambda s: s["status"] == "playing")
         await right.close()
-        final = await next_state(left, lambda s: s["status"] == "waiting" and s["game"]["winner"])
+        notice = await next_message(left, "opponent_left")
+        assert notice == {"type": "opponent_left", "name": "Bob", "side": "right", "result": "forfeit"}
+        final = await next_state(left, lambda s: s["status"] == "waiting")
+        assert final["players"]["right"] is None
         assert final["game"]["winner"] == game.LEFT
         assert final["game"]["forfeited"] is True
         await left.close()
-        for _ in range(50):
-            if ROOM not in server.rooms:
-                break
-            await asyncio.sleep(0.02)
-        assert ROOM not in server.rooms
+        await wait_until(lambda: ROOM not in server.rooms)
 
-    run_with_server(scenario)
+    run_with_server(scenario, countdown=0.2)
     [match] = db.recent_matches()
     assert (match["left_player"], match["right_player"], match["winner"], match["forfeit"]) == ("Alice", "Bob", "Alice", True)
     assert db.get_room(ROOM)["status"] == "closed"
+
+
+def test_disconnect_during_countdown_cancels_without_saving():
+    async def scenario(server, url):
+        left, right, state = await start_match(url)
+        assert state["status"] == "countdown"
+        await left.close()
+        notice = await next_message(right, "opponent_left")
+        assert (notice["name"], notice["side"], notice["result"]) == ("Alice", "left", "cancelled")
+        final = await next_state(right, lambda s: s["status"] == "waiting")
+        assert final["game"] is None
+        assert final["players"] == {"left": None, "right": {"name": "Bob", "ready": False}}
+        assert db.get_room(ROOM)["status"] == "waiting"
+        await right.close()
+
+    run_with_server(scenario)
+    assert db.recent_matches() == []
+
+
+def test_disconnect_before_match_starts():
+    async def scenario(server, url):
+        alice, _ = await connect(url, "Alice")
+        bob, _ = await connect(url, "Bob")
+        await alice.send(json.dumps({"input": "ready"}))
+        await bob.close()
+        notice = await next_message(alice, "opponent_left")
+        assert (notice["name"], notice["result"]) == ("Bob", "none")
+        final = await next_state(alice, lambda s: s["players"]["right"] is None)
+        assert final["status"] == "waiting"
+        assert final["players"]["left"]["ready"] is False
+        await alice.close()
+
+    run_with_server(scenario)
+    assert db.recent_matches() == []
+
+
+def test_disconnect_after_match_finished_keeps_single_result(monkeypatch):
+    monkeypatch.setattr(game_server, "random_serve_angle", lambda: 0.0)
+
+    async def scenario(server, url):
+        left, right, _ = await start_match(url)
+        await left.send(json.dumps({"input": "up"}))
+        await right.send(json.dumps({"input": "up"}))
+        await next_state(left, lambda s: s["status"] == "finished")
+        await right.close()
+        notice = await next_message(left, "opponent_left")
+        assert notice["result"] == "none"
+        await left.close()
+        await wait_until(lambda: ROOM not in server.rooms)
+
+    run_with_server(scenario, winning_score=1, countdown=0.1)
+    [match] = db.recent_matches()
+    assert match["forfeit"] is False
+
+
+def test_both_players_leaving_mid_match_removes_the_room():
+    async def scenario(server, url):
+        left, right, _ = await start_match(url)
+        await next_state(left, lambda s: s["status"] == "playing")
+        await left.close()
+        await right.close()
+        await wait_until(lambda: ROOM not in server.rooms)
+
+    run_with_server(scenario, countdown=0.1)
+    assert len(db.recent_matches()) == 1
+    room = db.get_room(ROOM)
+    assert (room["status"], room["left_player"], room["right_player"]) == ("closed", None, None)
+
+
+def test_last_player_leaving_waiting_room_removes_it():
+    async def scenario(server, url):
+        alice, _ = await connect(url, "Alice")
+        assert ROOM in server.rooms
+        await alice.close()
+        await wait_until(lambda: ROOM not in server.rooms)
+        assert db.get_room(ROOM)["status"] == "closed"
+
+    run_with_server(scenario)
+
+
+def test_abrupt_connection_loss_is_handled_like_a_disconnect():
+    async def scenario(server, url):
+        left, right, _ = await start_match(url)
+        await next_state(left, lambda s: s["status"] == "playing")
+        right.transport.abort()
+        notice = await next_message(left, "opponent_left")
+        assert notice["result"] == "forfeit"
+        await left.close()
+        await wait_until(lambda: ROOM not in server.rooms)
+
+    run_with_server(scenario, countdown=0.1)
+    assert db.recent_matches()[0]["forfeit"] is True
+
+
+def test_new_opponent_can_take_the_empty_seat_and_play():
+    async def scenario(server, url):
+        left, right, _ = await start_match(url)
+        await next_state(left, lambda s: s["status"] == "playing")
+        await right.close()
+        await next_state(left, lambda s: s["status"] == "waiting")
+        carol, welcome = await connect(url, "Carol")
+        assert welcome["side"] == game.RIGHT
+        joined = await next_state(left, lambda s: s["players"]["right"] is not None)
+        assert joined["status"] == "ready_check"
+        assert joined["game"] is None
+        await left.send(json.dumps({"input": "ready"}))
+        await carol.send(json.dumps({"input": "ready"}))
+        fresh = await next_state(left, lambda s: s["status"] == "countdown")
+        assert fresh["players"]["right"]["name"] == "Carol"
+        assert fresh["game"]["winner"] is None
+        await left.close()
+        await carol.close()
+
+    run_with_server(scenario, countdown=0.1)
+
+
+def test_dead_connections_are_detected_quickly():
+    assert game_server.PING_INTERVAL + game_server.PING_TIMEOUT <= 10
 
 
 def test_match_starts_with_three_second_countdown_to_seven():
