@@ -20,9 +20,12 @@ def temp_db(tmp_path, monkeypatch):
     db.create_room(ROOM)
 
 
-def run_with_server(scenario):
+ACTIVE = ("countdown", "playing")
+
+
+def run_with_server(scenario, **options):
     async def main():
-        server, ws_server = await game_server.start("127.0.0.1", 0)
+        server, ws_server = await game_server.start("127.0.0.1", 0, **options)
         port = next(iter(ws_server.sockets)).getsockname()[1]
         try:
             return await asyncio.wait_for(scenario(server, f"ws://127.0.0.1:{port}"), timeout=15)
@@ -50,7 +53,7 @@ async def start_match(url):
     right, _ = await connect(url, "Bob")
     await left.send(json.dumps({"input": "ready"}))
     await right.send(json.dumps({"input": "ready"}))
-    state = await next_state(left, lambda s: s["status"] == "playing")
+    state = await next_state(left, lambda s: s["status"] in ACTIVE)
     return left, right, state
 
 
@@ -67,6 +70,7 @@ def test_first_player_is_left_second_is_right_third_is_rejected():
         bob, welcome_b = await connect(url, "Bob")
         carol, rejected = await connect(url, "Carol")
         assert welcome_a["side"] == game.LEFT
+        assert welcome_a["winning_score"] == 7
         assert welcome_b["side"] == game.RIGHT
         assert rejected == {"type": "error", "message": f"Room {ROOM} is full"}
         assert set(server.rooms) == {ROOM}
@@ -114,7 +118,7 @@ def test_up_and_down_input_moves_the_right_paddles():
             left,
             lambda s: s["game"]["paddles"]["left"]["y"] < start_y - 30 and s["game"]["paddles"]["right"]["y"] > start_y + 30,
         )
-        assert moved["status"] == "playing"
+        assert moved["status"] in ACTIVE
         await left.send(json.dumps({"input": "none"}))
         await asyncio.sleep(0.1)
         stopped = server.rooms[ROOM].game.left.y
@@ -134,7 +138,8 @@ def test_server_ticks_at_60_and_broadcasts_at_30_per_second():
         states = []
         while loop.time() < deadline:
             states.append(await next_state(left))
-        timers = [s["game"]["serve_timer"] for s in states]
+        assert all(s["status"] == "countdown" for s in states)
+        timers = [s["game"]["countdown"] for s in states]
         deltas = [a - b for a, b in zip(timers, timers[1:])]
         assert 24 <= len(states) <= 36
         assert statistics.median(deltas) == pytest.approx(2 / 60, abs=0.006)
@@ -149,8 +154,8 @@ def test_both_players_receive_the_same_state():
     async def scenario(server, url):
         left, right, _ = await start_match(url)
         a = await next_state(left)
-        b = await next_state(right, lambda s: s["status"] == "playing" and s["game"]["serve_timer"] <= a["game"]["serve_timer"])
-        assert b["game"]["serve_timer"] == a["game"]["serve_timer"]
+        b = await next_state(right, lambda s: s["status"] in ACTIVE and s["game"]["countdown"] <= a["game"]["countdown"])
+        assert b["game"]["countdown"] == a["game"]["countdown"]
         assert b == a
         await left.close()
         await right.close()
@@ -176,3 +181,72 @@ def test_leaving_mid_match_forfeits_and_saves_result():
     [match] = db.recent_matches()
     assert (match["left_player"], match["right_player"], match["winner"], match["forfeit"]) == ("Alice", "Bob", "Alice", True)
     assert db.get_room(ROOM)["status"] == "closed"
+
+
+def test_match_starts_with_three_second_countdown_to_seven():
+    async def scenario(server, url):
+        left, right, state = await start_match(url)
+        assert state["status"] == "countdown"
+        assert state["game"]["countdown"] == pytest.approx(3.0, abs=0.1)
+        assert state["game"]["winning_score"] == 7
+        assert state["game"]["ball"] == {"x": game.BALL_START_X, "y": game.BALL_START_Y}
+        live = await next_state(left, lambda s: s["status"] == "playing")
+        assert live["game"]["countdown"] == 0
+        await left.close()
+        await right.close()
+
+    run_with_server(scenario)
+
+
+def test_winner_rematch_and_results_are_saved(monkeypatch):
+    monkeypatch.setattr(game_server, "random_serve_angle", lambda: 0.0)
+
+    async def play_to_finish(left, right):
+        await left.send(json.dumps({"input": "up"}))
+        await right.send(json.dumps({"input": "up"}))
+        return await next_state(left, lambda s: s["status"] == "finished")
+
+    async def scenario(server, url):
+        left, right, _ = await start_match(url)
+        first = await play_to_finish(left, right)
+        winner = first["game"]["winner"]
+        assert winner in (game.LEFT, game.RIGHT)
+        assert first["game"]["paddles"][winner]["score"] == 1
+        assert first["players"]["left"]["ready"] is False
+        assert len(db.recent_matches()) == 1
+
+        await next_state(right, lambda s: s["status"] == "finished")
+        await left.send(json.dumps({"input": "ready"}))
+        waiting = await next_state(right, lambda s: s["players"]["left"]["ready"])
+        assert waiting["status"] == "finished"
+        await left.send(json.dumps({"input": "up"}))
+        await asyncio.sleep(0.1)
+        assert server.rooms[ROOM].status() == "finished"
+
+        await right.send(json.dumps({"input": "ready"}))
+        rematch = await next_state(left, lambda s: s["status"] == "countdown")
+        assert rematch["game"]["paddles"]["left"]["score"] == 0
+        assert rematch["game"]["paddles"]["right"]["score"] == 0
+        assert rematch["game"]["winner"] is None
+
+        second = await play_to_finish(left, right)
+        assert second["game"]["winner"] in (game.LEFT, game.RIGHT)
+        await left.close()
+        await right.close()
+        return first, second
+
+    first, second = run_with_server(scenario, winning_score=1, countdown=0.2)
+    matches = list(reversed(db.recent_matches()))
+    assert len(matches) == 2
+    for saved, state in zip(matches, (first, second)):
+        names = {"left": "Alice", "right": "Bob"}
+        assert (saved["left_player"], saved["right_player"]) == ("Alice", "Bob")
+        assert saved["winner"] == names[state["game"]["winner"]]
+        assert (saved["left_score"], saved["right_score"]) == (
+            state["game"]["paddles"]["left"]["score"],
+            state["game"]["paddles"]["right"]["score"],
+        )
+        assert saved["forfeit"] is False
+    board = {row["name"]: row for row in db.get_leaderboard()}
+    assert sum(row["wins"] for row in board.values()) == 2
+    assert board["Alice"]["played"] == board["Bob"]["played"] == 2

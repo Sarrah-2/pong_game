@@ -36,7 +36,7 @@ DT = 1 / 60
 
 def in_play(state=None, **ball):
     state = state or new_game()
-    return replace(state, serve_timer=0.0, ball=Ball(**ball))
+    return replace(state, countdown=0.0, serve_timer=0.0, ball=Ball(**ball))
 
 
 def test_game_module_has_no_networking_or_db_imports():
@@ -68,7 +68,7 @@ def test_new_game_starts_centered_with_zero_score():
     assert not state.is_over
 
 
-@pytest.mark.parametrize("kwargs", [{"winning_score": 0}, {"serve_direction": 0}])
+@pytest.mark.parametrize("kwargs", [{"winning_score": 0}, {"serve_direction": 0}, {"countdown": -1}])
 def test_new_game_rejects_bad_settings(kwargs):
     with pytest.raises(ValueError):
         new_game(**kwargs)
@@ -186,13 +186,50 @@ def test_missed_ball_scores_through_step():
     assert state.right_score == 1
 
 
-def test_ball_waits_for_serve_then_launches():
-    state = new_game(serve_direction=1)
-    state = step(state, game.START_DELAY / 2)
-    assert state.ball.speed == 0
-    state = step(state, game.START_DELAY)
+def test_default_match_is_first_to_seven_with_three_second_countdown():
+    state = new_game()
+    assert state.winning_score == 7
+    assert state.countdown == 3.0
     assert state.serve_timer == 0
+
+
+def test_countdown_holds_the_ball_then_serves():
+    state = new_game(serve_direction=1)
+    for _ in range(int(2.9 * 60)):
+        state = step(state, DT)
+    assert 0 < state.countdown <= 0.15
+    assert state.ball.speed == 0
+    for _ in range(10):
+        state = step(state, DT)
+    assert state.countdown == 0
     assert state.ball.vx > 0
+
+
+def test_paddles_can_move_during_countdown():
+    state = step(set_direction(new_game(), LEFT, -1), 0.5)
+    assert state.countdown > 0
+    assert state.left.y < game.PADDLE_START_Y
+
+
+def test_countdown_only_happens_once_per_match():
+    state = award_point(in_play(), LEFT)
+    assert state.countdown == 0
+    assert state.serve_timer == game.SERVE_DELAY
+
+
+def test_six_points_do_not_win_but_seven_do():
+    state = replace(new_game(), left_score=5)
+    state = award_point(state, LEFT)
+    assert state.left_score == 6
+    assert not state.is_over
+    state = award_point(state, LEFT)
+    assert state.left_score == 7
+    assert state.winner == LEFT
+
+
+def test_zero_countdown_serves_on_first_step():
+    state = step(new_game(countdown=0, serve_direction=-1), DT)
+    assert state.ball.vx < 0
 
 
 def test_serve_angle_is_clamped():

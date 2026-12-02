@@ -14,8 +14,8 @@ BALL_SPEED_MULTIPLIER = 1.06
 BALL_MAX_SPEED = 900.0
 MAX_BOUNCE_ANGLE = math.radians(60)
 MAX_SERVE_ANGLE = math.radians(30)
-WINNING_SCORE = 5
-START_DELAY = 3.0
+WINNING_SCORE = 7
+COUNTDOWN_SECONDS = 3.0
 SERVE_DELAY = 1.0
 
 LEFT = "left"
@@ -56,7 +56,8 @@ class GameState:
     left_score: int = 0
     right_score: int = 0
     winning_score: int = WINNING_SCORE
-    serve_timer: float = START_DELAY
+    countdown: float = COUNTDOWN_SECONDS
+    serve_timer: float = 0.0
     serve_direction: int = 1
     winner: Optional[str] = None
     forfeited: bool = False
@@ -86,12 +87,15 @@ def other_side(side):
     return RIGHT if check_side(side) == LEFT else LEFT
 
 
-def new_game(winning_score=WINNING_SCORE, serve_direction=1):
+def new_game(winning_score=WINNING_SCORE, serve_direction=1, countdown=COUNTDOWN_SECONDS):
     if winning_score < 1:
         raise ValueError("winning_score must be at least 1")
     if serve_direction not in (-1, 1):
         raise ValueError("serve_direction must be -1 or 1")
-    return GameState(winning_score=winning_score, serve_direction=serve_direction)
+    if countdown < 0:
+        raise ValueError("countdown cannot be negative")
+    state = GameState(winning_score=winning_score, serve_direction=serve_direction, countdown=countdown)
+    return serve_ball(state) if countdown == 0 else state
 
 
 def get_paddle(state, side):
@@ -194,6 +198,11 @@ def step(state, dt, serve_angle=0.0):
     if state.is_over or dt <= 0:
         return state
     state = replace(state, left=move_paddle(state.left, dt), right=move_paddle(state.right, dt))
+    if state.countdown > 0:
+        remaining = max(0.0, state.countdown - dt)
+        if remaining > 0:
+            return replace(state, countdown=remaining)
+        return serve_ball(replace(state, countdown=0.0), serve_angle)
     if state.serve_timer > 0:
         timer = max(0.0, state.serve_timer - dt)
         if timer > 0:
@@ -211,7 +220,7 @@ def step(state, dt, serve_angle=0.0):
 def forfeit(state, side):
     if state.is_over:
         return state
-    return replace(state, winner=other_side(side), forfeited=True, ball=Ball())
+    return replace(state, winner=other_side(side), forfeited=True, ball=Ball(), countdown=0.0, serve_timer=0.0)
 
 
 def to_dict(state):
@@ -221,6 +230,7 @@ def to_dict(state):
             RIGHT: {"x": state.right.x, "y": round(state.right.y, 2), "score": state.right_score},
         },
         "ball": {"x": round(state.ball.x, 2), "y": round(state.ball.y, 2)},
+        "countdown": round(state.countdown, 2),
         "serve_timer": round(state.serve_timer, 2),
         "winning_score": state.winning_score,
         "winner": state.winner,

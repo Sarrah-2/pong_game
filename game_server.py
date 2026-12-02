@@ -59,7 +59,7 @@ class Room:
 
     def status(self):
         if self.running:
-            return "playing"
+            return "countdown" if self.game.countdown > 0 else "playing"
         if len(self.seats) < 2:
             return "waiting"
         if self.game is not None and self.game.is_over:
@@ -84,8 +84,10 @@ class Room:
 
 
 class GameServer:
-    def __init__(self):
+    def __init__(self, winning_score=game.WINNING_SCORE, countdown=game.COUNTDOWN_SECONDS):
         self.rooms = {}
+        self.winning_score = winning_score
+        self.countdown = countdown
 
     def broadcast(self, room):
         message = json.dumps(room.snapshot())
@@ -117,7 +119,15 @@ class GameServer:
 
         try:
             await websocket.send(
-                json.dumps({"type": "welcome", "side": side, "room": code, "config": game.config()})
+                json.dumps(
+                    {
+                        "type": "welcome",
+                        "side": side,
+                        "room": code,
+                        "config": game.config(),
+                        "winning_score": self.winning_score,
+                    }
+                )
             )
             self.broadcast(room)
             async for message in websocket:
@@ -152,7 +162,11 @@ class GameServer:
     def start_match(self, room):
         for seat in room.seats.values():
             seat.ready = False
-        room.game = game.new_game(serve_direction=random.choice((-1, 1)))
+        room.game = game.new_game(
+            winning_score=self.winning_score,
+            serve_direction=random.choice((-1, 1)),
+            countdown=self.countdown,
+        )
         room.match_players = {side: seat.player_id for side, seat in room.seats.items()}
         db.set_room_status(room.room_id, "playing")
         room.task = asyncio.create_task(self.run_match(room))
@@ -197,7 +211,15 @@ class GameServer:
             players[match.winner],
             forfeit=match.forfeited,
         )
-        log.info("match %s finished in room %s, %s won", match_id, room.code, match.winner)
+        log.info(
+            "match %s saved for room %s: %s-%s, %s won%s",
+            match_id,
+            room.code,
+            match.left_score,
+            match.right_score,
+            match.winner,
+            " by forfeit" if match.forfeited else "",
+        )
 
     def leave(self, room, side):
         seat = room.seats.pop(side, None)
@@ -251,8 +273,8 @@ async def reject(websocket, code, reason):
         await websocket.close(code, reason)
 
 
-async def start(host=HOST, port=PORT):
-    server = GameServer()
+async def start(host=HOST, port=PORT, **options):
+    server = GameServer(**options)
     ws_server = await websockets.serve(server.handler, host, port, max_size=MAX_MESSAGE_SIZE)
     return server, ws_server
 

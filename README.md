@@ -32,7 +32,7 @@ Open the Streamlit URL in two browser windows (or on two machines):
 
 1. In the first window, enter your name and click **Create room**. You get a random 4-letter room code.
 2. In the second window, enter a different name and either type the code under **Join a room** or click **Join** next to the room in the waiting list.
-3. Click the board and press **Space** in both windows to start.
+3. Click the board and press **Space** (or click **Ready**) in both windows. A 3-second countdown runs, then the ball is served.
 
 ## Controls
 
@@ -42,7 +42,13 @@ Open the Streamlit URL in two browser windows (or on two machines):
 | `S` / `↓` | Move paddle down |
 | `Space` | Ready up / rematch |
 
-First to 5 points wins. If a player leaves mid-match, the other player wins by forfeit.
+## Rules
+
+- First to **7 points** wins.
+- Every match starts with a **3-second countdown**; after each point the ball is re-served after 1 second toward the player who conceded.
+- When a match ends, both players see the winner and final score. Press **Space** or click **Rematch**; the rematch starts once both players accept.
+- Every finished match (including rematches) is saved to the database and shows up in the Streamlit leaderboard and recent matches.
+- If a player leaves mid-match, the other player wins by forfeit, and that result is saved too.
 
 ## Configuration
 

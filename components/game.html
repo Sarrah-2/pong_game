@@ -50,7 +50,15 @@
     cursor: pointer;
   }
   canvas:focus { border-color: var(--you); }
-  #help { color: var(--muted); font-size: 13px; text-align: center; padding: 8px 0; }
+  #footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 8px 4px 10px;
+    min-height: 52px;
+  }
+  #help { color: var(--muted); font-size: 13px; }
   kbd {
     background: var(--panel);
     border: 1px solid var(--line);
@@ -58,6 +66,18 @@
     padding: 1px 5px;
     font-size: 12px;
   }
+  #action {
+    font: inherit;
+    font-weight: 600;
+    color: var(--bg);
+    background: var(--you);
+    border: none;
+    border-radius: 6px;
+    padding: 8px 18px;
+    cursor: pointer;
+  }
+  #action:disabled { background: var(--line); color: var(--muted); cursor: default; }
+  #action[hidden] { display: none; }
 </style>
 </head>
 <body>
@@ -68,7 +88,10 @@
     <div id="right-player"></div>
   </div>
   <canvas id="board" width="800" height="500" tabindex="0"></canvas>
-  <div id="help">Click the board, then <kbd>W</kbd>/<kbd>S</kbd> or <kbd>↑</kbd>/<kbd>↓</kbd> to move · <kbd>Space</kbd> to ready up</div>
+  <div id="footer">
+    <div id="help">Click the board, then <kbd>W</kbd>/<kbd>S</kbd> or <kbd>↑</kbd>/<kbd>↓</kbd> to move · <kbd>Space</kbd> to ready up or rematch</div>
+    <button id="action" type="button" hidden>Ready</button>
+  </div>
 </div>
 <script>
   const settings = __PONG_SETTINGS__;
@@ -77,13 +100,17 @@
   const canvas = document.getElementById("board");
   const ctx = canvas.getContext("2d");
   const statusEl = document.getElementById("status");
+  const actionEl = document.getElementById("action");
   const playerEls = { left: document.getElementById("left-player"), right: document.getElementById("right-player") };
   const keyMap = { w: "up", W: "up", ArrowUp: "up", s: "down", S: "down", ArrowDown: "down" };
-  const colors = { bg: "#0e1117", line: "#30363d", text: "#e6edf3", you: "#4cc2ff" };
+  const colors = { bg: "#0e1117", line: "#30363d", text: "#e6edf3", muted: "#8b949e", you: "#4cc2ff", ready: "#3fb950" };
+  const activeStatuses = new Set(["countdown", "playing"]);
+  const readyStatuses = new Set(["ready_check", "finished"]);
 
   let board = { width: 800, height: 500, paddle_width: 12, paddle_height: 90, ball_size: 12 };
   let socket = null;
   let side = null;
+  let winningScore = null;
   let state = null;
   let fatal = null;
   let sent = "none";
@@ -105,13 +132,14 @@
   function handleMessage(message) {
     if (message.type === "welcome") {
       side = message.side;
+      winningScore = message.winning_score;
       board = message.config;
       canvas.width = board.width;
       canvas.height = board.height;
     } else if (message.type === "state") {
-      const wasPlaying = state && state.status === "playing";
+      const wasActive = state && activeStatuses.has(state.status);
       state = message;
-      if (!wasPlaying && state.status === "playing") {
+      if (!wasActive && activeStatuses.has(state.status)) {
         sent = "none";
         syncDirection();
       }
@@ -143,10 +171,14 @@
     }
   }
 
+  function requestReady() {
+    if (state && readyStatuses.has(state.status)) send("ready");
+  }
+
   function onKey(event, isDown) {
     if (event.code === "Space") {
       event.preventDefault();
-      if (isDown && !event.repeat) send("ready");
+      if (isDown && !event.repeat) requestReady();
       return;
     }
     const action = keyMap[event.key];
@@ -160,6 +192,22 @@
   window.addEventListener("keyup", (event) => onKey(event, false));
   window.addEventListener("blur", () => { pressed.clear(); syncDirection(); });
   canvas.addEventListener("click", () => canvas.focus());
+  actionEl.addEventListener("click", () => { requestReady(); canvas.focus(); });
+
+  function me() {
+    return state && side ? state.players[side] : null;
+  }
+
+  function opponent() {
+    return state && side ? state.players[side === "left" ? "right" : "left"] : null;
+  }
+
+  function span(text, className) {
+    const el = document.createElement("span");
+    el.textContent = text;
+    if (className) el.className = className;
+    return el;
+  }
 
   function renderPlayer(which) {
     const el = playerEls[which];
@@ -170,37 +218,80 @@
       return;
     }
     el.append(span(player.name + (which === side ? " (you)" : ""), which === side ? "you" : ""));
-    if (state.status === "ready_check" || state.status === "finished") {
+    if (readyStatuses.has(state.status)) {
       el.append(" ", player.ready ? span("✓ ready", "ready") : span("not ready", "muted"));
     }
-  }
-
-  function span(text, className) {
-    const el = document.createElement("span");
-    el.textContent = text;
-    if (className) el.className = className;
-    return el;
   }
 
   function statusText() {
     if (fatal) return fatal;
     if (!state) return "Connecting to room " + settings.room + "…";
     const game = state.game;
-    if (state.status === "waiting") return "Waiting for an opponent · room " + state.room;
-    if (state.status === "ready_check") return "Press Space when ready";
-    if (state.status === "finished") {
-      const winner = state.players[game.winner];
-      const who = game.winner === side ? "You win!" : (winner ? winner.name + " wins" : "Game over");
-      return who + (game.forfeited ? " (forfeit)" : "") + " · Space for a rematch";
-    }
-    if (game && game.serve_timer > 0) return "Serve in " + Math.ceil(game.serve_timer);
+    if (state.status === "waiting") return "Room " + state.room;
+    if (state.status === "ready_check") return "Ready check";
+    if (state.status === "countdown") return "Starting…";
+    if (state.status === "finished") return "Match over";
+    if (game.serve_timer > 0) return "Serve in " + Math.ceil(game.serve_timer);
     return "First to " + game.winning_score;
+  }
+
+  function renderAction() {
+    const showable = state && readyStatuses.has(state.status) && me() && opponent();
+    actionEl.hidden = !showable;
+    if (!showable) return;
+    const label = state.status === "finished" ? "Rematch" : "Ready";
+    actionEl.disabled = me().ready;
+    actionEl.textContent = me().ready ? "Waiting for " + opponent().name + "…" : label;
   }
 
   function renderHud() {
     renderPlayer("left");
     renderPlayer("right");
     statusEl.textContent = statusText();
+    renderAction();
+  }
+
+  function winnerTitle(game) {
+    if (game.winner === side) return "You win!";
+    const winner = state.players[game.winner];
+    return (winner ? winner.name : game.winner === "left" ? "Left" : "Right") + " wins!";
+  }
+
+  function rematchLine() {
+    const mine = me();
+    const theirs = opponent();
+    if (!theirs) return "Your opponent left the room";
+    if (mine && mine.ready) return "Waiting for " + theirs.name + " to accept the rematch…";
+    if (theirs.ready) return theirs.name + " wants a rematch! Press Space or click Rematch";
+    return "Press Space or click Rematch to play again";
+  }
+
+  function overlay() {
+    if (fatal) return { lines: [[fatal, 26, colors.text]] };
+    if (!state) return { lines: [["Connecting…", 26, colors.text]] };
+    const game = state.game;
+    if (state.status === "playing") return null;
+    if (state.status === "countdown") {
+      return { dim: 0.35, lines: [[String(Math.max(1, Math.ceil(game.countdown))), 140, colors.you], ["Get ready!", 24, colors.text]] };
+    }
+    if (game && game.winner && (state.status === "finished" || state.status === "waiting")) {
+      const names = { left: state.players.left ? state.players.left.name : "Left", right: state.players.right ? state.players.right.name : "Right" };
+      const score = names.left + "  " + game.paddles.left.score + " – " + game.paddles.right.score + "  " + names.right + (game.forfeited ? "  (forfeit)" : "");
+      const title = winnerTitle(game);
+      return {
+        lines: [
+          [title, 48, game.winner === side ? colors.ready : colors.text],
+          [score, 30, colors.text],
+          [state.status === "finished" ? rematchLine() : "Waiting for an opponent · room " + state.room, 18, colors.muted],
+        ],
+      };
+    }
+    if (state.status === "waiting") {
+      return { lines: [["Waiting for an opponent", 30, colors.text], ["Share room code " + state.room, 20, colors.muted]] };
+    }
+    const waitingOn = me() && me().ready && opponent() ? "Waiting for " + opponent().name + "…" : "Press Space or click Ready";
+    const target = game ? game.winning_score : winningScore;
+    return { lines: [[target ? "First to " + target + " wins" : "Get ready", 30, colors.text], [waitingOn, 20, colors.muted]] };
   }
 
   function drawCourt() {
@@ -240,20 +331,27 @@
   }
 
   function drawBall(game) {
-    if (!game || game.winner) return;
+    if (!game || game.winner || state.status === "countdown") return;
     ctx.fillStyle = colors.text;
     ctx.fillRect(game.ball.x, game.ball.y, board.ball_size, board.ball_size);
   }
 
   function drawOverlay() {
-    if (!fatal && state && state.status === "playing") return;
-    ctx.fillStyle = "rgba(14, 17, 23, 0.55)";
+    const content = overlay();
+    if (!content) return;
+    ctx.fillStyle = "rgba(14, 17, 23, " + (content.dim === undefined ? 0.7 : content.dim) + ")";
     ctx.fillRect(0, 0, board.width, board.height);
-    ctx.fillStyle = colors.text;
-    ctx.font = "600 26px ui-sans-serif, system-ui, sans-serif";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillText(statusText(), board.width / 2, board.height / 2);
+    const gap = 18;
+    const total = content.lines.reduce((sum, [, size]) => sum + size, 0) + gap * (content.lines.length - 1);
+    let y = (board.height - total) / 2;
+    for (const [text, size, color] of content.lines) {
+      ctx.fillStyle = color;
+      ctx.font = (size >= 40 ? "700 " : "600 ") + size + "px ui-sans-serif, system-ui, sans-serif";
+      ctx.fillText(text, board.width / 2, y + size / 2);
+      y += size + gap;
+    }
   }
 
   function draw() {
