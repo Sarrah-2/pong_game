@@ -1,0 +1,8 @@
+.venv/
+pong.db
+pong.db-journal
+__pycache__/
+*.py[cod]
+.DS_Store
+*.md
+!README.md

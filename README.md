@@ -1,0 +1,70 @@
+# Multiplayer Pong
+
+Two-player online Pong built with Streamlit, a Python `websockets` game server, and SQLite.
+
+- **Streamlit** (`app.py`) serves the lobby, the embedded game board, a leaderboard, and recent matches.
+- **Game server** (`server.py`) is authoritative: it runs every match at 60 Hz and broadcasts state to both players.
+- **SQLite** (`pong.db`) stores players, rooms, and match results only.
+
+## Setup
+
+Requires Python 3.9+.
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+```
+
+## Run
+
+Start the game server and the Streamlit app in two terminals:
+
+```bash
+python server.py
+```
+
+```bash
+streamlit run app.py
+```
+
+Open the Streamlit URL in two browser windows (or on two machines), enter different names and the same room code, click the board, and press **Space** in both windows to start.
+
+## Controls
+
+| Key | Action |
+| --- | --- |
+| `W` / `↑` | Move paddle up |
+| `S` / `↓` | Move paddle down |
+| `Space` | Ready up / rematch |
+
+First to 5 points wins. If a player leaves mid-match, the other player wins by forfeit.
+
+## Configuration
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `PONG_HOST` | `localhost` | Game server bind host |
+| `PONG_PORT` | `8765` | Game server port |
+| `PONG_SERVER_URL` | `ws://localhost:8765` | WebSocket URL the browser connects to |
+| `PONG_DB` | `pong.db` in the project folder | SQLite database path |
+
+To play across machines, run the server with `PONG_HOST=0.0.0.0` and start Streamlit with `PONG_SERVER_URL=ws://<server-ip>:8765`.
+
+## Project layout
+
+| File | Role |
+| --- | --- |
+| `game.py` | Pure game logic: physics, scoring, serving (no networking or DB code) |
+| `server.py` | WebSocket server: rooms, tick loop, input handling, match results |
+| `db.py` | SQLite access for `players`, `rooms`, `matches` |
+| `protocol.py` | Shared input names and name/room validation |
+| `app.py` | Streamlit UI |
+| `client.html` | Browser game client embedded by Streamlit |
+| `tests/` | Unit tests for game logic and the database |
+
+## Tests
+
+```bash
+python -m unittest discover -s tests
+```

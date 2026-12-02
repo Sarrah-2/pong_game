@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  :root {
+    --bg: #0e1117;
+    --panel: #161b22;
+    --line: #30363d;
+    --text: #e6edf3;
+    --muted: #8b949e;
+    --you: #4cc2ff;
+    --them: #e6edf3;
+    --ready: #3fb950;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+    color: var(--text);
+    background: transparent;
+  }
+  #wrap { max-width: 820px; margin: 0 auto; }
+  #hud {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    align-items: center;
+    gap: 12px;
+    padding: 8px 4px;
+    font-size: 15px;
+  }
+  #hud .right { text-align: right; }
+  #status { color: var(--muted); text-align: center; font-variant-numeric: tabular-nums; }
+  .you { color: var(--you); font-weight: 600; }
+  .ready { color: var(--ready); }
+  canvas {
+    display: block;
+    width: 100%;
+    height: auto;
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    outline: none;
+    cursor: pointer;
+  }
+  canvas:focus { border-color: var(--you); }
+  #help { color: var(--muted); font-size: 13px; text-align: center; padding: 8px 0; }
+  kbd {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    padding: 1px 5px;
+    font-size: 12px;
+  }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="hud">
+    <div id="left-player"></div>
+    <div id="status">Connecting…</div>
+    <div id="right-player" class="right"></div>
+  </div>
+  <canvas id="board" width="800" height="500" tabindex="0"></canvas>
+  <div id="help">Click the board, then <kbd>W</kbd>/<kbd>S</kbd> or <kbd>↑</kbd>/<kbd>↓</kbd> to move · <kbd>Space</kbd> to ready up</div>
+</div>
+<script>
+  const url = __WS_URL__;
+  const canvas = document.getElementById("board");
+  const ctx = canvas.getContext("2d");
+  const statusEl = document.getElementById("status");
+  const playerEls = { left: document.getElementById("left-player"), right: document.getElementById("right-player") };
+  const keyMap = { w: "up", W: "up", ArrowUp: "up", s: "down", S: "down", ArrowDown: "down" };
+
+  let config = { width: 800, height: 500, paddle_width: 12, paddle_height: 90, ball_size: 12 };
+  let socket = null;
+  let side = null;
+  let state = null;
+  let fatal = null;
+  let sent = "none";
+  const pressed = new Set();
+
+  function connect() {
+    socket = new WebSocket(url);
+    socket.onmessage = (event) => {
+      const message = JSON.parse(event.data);
+      if (message.type === "welcome") {
+        side = message.side;
+        config = message.config;
+        canvas.width = config.width;
+        canvas.height = config.height;
+      } else if (message.type === "state") {
+        const wasPlaying = state && state.status === "playing";
+        state = message;
+        if (!wasPlaying && state.status === "playing") {
+          sent = "none";
+          syncDirection();
+        }
+      } else if (message.type === "error") {
+        fatal = message.message;
+      }
+      renderHud();
+    };
+    socket.onclose = () => {
+      socket = null;
+      if (!fatal) fatal = "Disconnected from the game server";
+      renderHud();
+    };
+    socket.onerror = () => {
+      if (!fatal) fatal = "Could not reach the game server at " + url.split("?")[0];
+    };
+  }
+
+  function send(input) {
+    if (socket && socket.readyState === WebSocket.OPEN) {
+      socket.send(JSON.stringify({ input }));
+    }
+  }
+
+  function currentDirection() {
+    const up = pressed.has("up");
+    const down = pressed.has("down");
+    if (up && !down) return "up";
+    if (down && !up) return "down";
+    return "none";
+  }
+
+  function syncDirection() {
+    const next = currentDirection();
+    if (next !== sent) {
+      sent = next;
+      send(next);
+    }
+  }
+
+  function onKey(event, isDown) {
+    if (event.code === "Space") {
+      event.preventDefault();
+      if (isDown && !event.repeat) send("ready");
+      return;
+    }
+    const action = keyMap[event.key];
+    if (!action) return;
+    event.preventDefault();
+    if (isDown) pressed.add(action); else pressed.delete(action);
+    syncDirection();
+  }
+
+  window.addEventListener("keydown", (event) => onKey(event, true));
+  window.addEventListener("keyup", (event) => onKey(event, false));
+  window.addEventListener("blur", () => { pressed.clear(); syncDirection(); });
+  canvas.addEventListener("click", () => canvas.focus());
+
+  function playerLabel(which) {
+    const player = state && state.players[which];
+    if (!player) return "<span style='color:var(--muted)'>Waiting for player…</span>";
+    const name = escapeHtml(player.name) + (which === side ? " (you)" : "");
+    const showReady = state.status === "ready_check" || state.status === "finished";
+    const ready = showReady ? (player.ready ? " <span class='ready'>✓ ready</span>" : " <span style='color:var(--muted)'>not ready</span>") : "";
+    return "<span class='" + (which === side ? "you" : "") + "'>" + name + "</span>" + ready;
+  }
+
+  function statusText() {
+    if (fatal) return fatal;
+    if (!state) return "Connecting…";
+    const game = state.game;
+    if (state.status === "waiting") return "Waiting for an opponent · room " + state.room;
+    if (state.status === "ready_check") return "Press Space when ready";
+    if (state.status === "finished") {
+      const winner = state.players[game.winner];
+      const who = game.winner === side ? "You win!" : (winner ? winner.name + " wins" : "Game over");
+      return who + (game.forfeited ? " (forfeit)" : "") + " · Space for a rematch";
+    }
+    if (game && game.serve_timer > 0) return "Serve in " + Math.ceil(game.serve_timer);
+    return "First to " + (game ? game.winning_score : "?");
+  }
+
+  function renderHud() {
+    playerEls.left.innerHTML = playerLabel("left");
+    playerEls.right.innerHTML = playerLabel("right");
+    statusEl.textContent = statusText();
+  }
+
+  function escapeHtml(text) {
+    return String(text).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  }
+
+  function draw() {
+    const { width, height, paddle_width, paddle_height, ball_size } = config;
+    ctx.fillStyle = "#0e1117";
+    ctx.fillRect(0, 0, width, height);
+
+    ctx.strokeStyle = "#30363d";
+    ctx.lineWidth = 4;
+    ctx.setLineDash([14, 14]);
+    ctx.beginPath();
+    ctx.moveTo(width / 2, 0);
+    ctx.lineTo(width / 2, height);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    const game = state && state.game;
+    const scores = game ? [game.paddles.left.score, game.paddles.right.score] : [0, 0];
+    ctx.fillStyle = "#30363d";
+    ctx.font = "bold 72px ui-monospace, Menlo, monospace";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "top";
+    ctx.fillText(scores[0], width / 4, 24);
+    ctx.fillText(scores[1], (width * 3) / 4, 24);
+
+    const paddles = game ? game.paddles : {
+      left: { x: 24, y: (height - paddle_height) / 2 },
+      right: { x: width - 24 - paddle_width, y: (height - paddle_height) / 2 },
+    };
+    for (const which of ["left", "right"]) {
+      ctx.fillStyle = which === side ? "#4cc2ff" : "#e6edf3";
+      ctx.fillRect(paddles[which].x, paddles[which].y, paddle_width, paddle_height);
+    }
+
+    if (game && !game.winner) {
+      ctx.fillStyle = "#e6edf3";
+      ctx.fillRect(game.ball.x, game.ball.y, ball_size, ball_size);
+    }
+
+    if (fatal || !state || state.status !== "playing") {
+      ctx.fillStyle = "rgba(14, 17, 23, 0.55)";
+      ctx.fillRect(0, 0, width, height);
+      ctx.fillStyle = "#e6edf3";
+      ctx.font = "600 26px ui-sans-serif, system-ui, sans-serif";
+      ctx.textBaseline = "middle";
+      ctx.fillText(statusText(), width / 2, height / 2);
+    }
+
+    requestAnimationFrame(draw);
+  }
+
+  connect();
+  renderHud();
+  requestAnimationFrame(draw);
+</script>
+</body>
+</html>
