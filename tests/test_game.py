@@ -1,5 +1,7 @@
 import ast
 import json
+import math
+import random
 from dataclasses import FrozenInstanceError, replace
 from pathlib import Path
 
@@ -118,42 +120,155 @@ def test_ball_inside_board_is_unchanged_by_walls():
     assert bounce_off_walls(ball) == ball
 
 
+LEFT_PADDLE = Paddle(x=game.LEFT_PADDLE_X, y=200)
+RIGHT_PADDLE = Paddle(x=game.RIGHT_PADDLE_X, y=200)
+LEFT_FACE = LEFT_PADDLE.x + PADDLE_WIDTH
+
+
 def test_ball_bounces_off_left_paddle_and_speeds_up():
-    left = Paddle(x=24, y=200)
-    face = left.x + PADDLE_WIDTH
-    ball = Ball(x=face - 5, y=240, vx=-600, vy=0)
-    bounced = collide_with_paddles(ball, face + 5, left, Paddle(x=WIDTH - 36))
+    before = Ball(x=LEFT_FACE + 5, y=240, vx=-600, vy=0)
+    after = Ball(x=LEFT_FACE - 5, y=240, vx=-600, vy=0)
+    bounced = collide_with_paddles(before, after, LEFT_PADDLE, RIGHT_PADDLE)
     assert bounced.vx > 0
-    assert bounced.x == face
-    assert bounced.speed > 600
+    assert bounced.x == LEFT_FACE
+    assert bounced.speed == pytest.approx(600 * game.BALL_SPEED_MULTIPLIER)
 
 
 def test_ball_bounces_off_right_paddle():
-    right = Paddle(x=WIDTH - 36, y=200)
-    ball = Ball(x=right.x - BALL_SIZE + 5, y=240, vx=600, vy=0)
-    bounced = collide_with_paddles(ball, right.x - BALL_SIZE - 5, Paddle(x=24), right)
+    face = RIGHT_PADDLE.x - BALL_SIZE
+    before = Ball(x=face - 5, y=240, vx=600, vy=0)
+    after = Ball(x=face + 5, y=240, vx=600, vy=0)
+    bounced = collide_with_paddles(before, after, LEFT_PADDLE, RIGHT_PADDLE)
     assert bounced.vx < 0
-    assert bounced.x == right.x - BALL_SIZE
+    assert bounced.x == face
 
 
 def test_ball_misses_paddle_when_not_lined_up():
-    left = Paddle(x=24, y=0)
-    face = left.x + PADDLE_WIDTH
-    ball = Ball(x=face - 5, y=HEIGHT - 20, vx=-600, vy=0)
-    assert collide_with_paddles(ball, face + 5, left, Paddle(x=WIDTH - 36)) == ball
+    before = Ball(x=LEFT_FACE + 5, y=HEIGHT - 20, vx=-600, vy=0)
+    after = Ball(x=LEFT_FACE - 5, y=HEIGHT - 20, vx=-600, vy=0)
+    assert collide_with_paddles(before, after, LEFT_PADDLE, RIGHT_PADDLE) == after
 
 
-def test_paddle_edge_hit_deflects_at_an_angle():
-    left = Paddle(x=24, y=200)
-    top_hit = bounce_off_paddle(Ball(y=left.y - 5, vx=-400), left, LEFT)
-    bottom_hit = bounce_off_paddle(Ball(y=left.y + PADDLE_HEIGHT - 5, vx=-400), left, LEFT)
-    assert top_hit.vy < 0
-    assert bottom_hit.vy > 0
+def test_ball_moving_away_from_paddle_is_not_bounced():
+    before = Ball(x=LEFT_FACE - 5, y=240, vx=600, vy=0)
+    after = Ball(x=LEFT_FACE + 5, y=240, vx=600, vy=0)
+    assert collide_with_paddles(before, after, LEFT_PADDLE, RIGHT_PADDLE) == after
 
 
-def test_fast_ball_does_not_tunnel_through_paddle():
-    state = in_play(x=game.RIGHT_PADDLE_X - BALL_SIZE - 1, y=game.PADDLE_START_Y + 10, vx=5000, vy=0)
-    assert step(state, DT).ball.vx < 0
+def angle_after_hit(offset):
+    y = LEFT_PADDLE.y + PADDLE_HEIGHT / 2 - BALL_SIZE / 2 + offset
+    ball = bounce_off_paddle(Ball(y=y, vx=-400), LEFT_PADDLE, LEFT)
+    return math.degrees(math.atan2(ball.vy, ball.vx))
+
+
+def test_center_hit_returns_straight():
+    assert angle_after_hit(0) == pytest.approx(0)
+
+
+def test_bounce_angle_grows_with_distance_from_center():
+    angles = [angle_after_hit(offset) for offset in (-50, -30, -15, 0, 15, 30, 50)]
+    assert angles == sorted(angles)
+    assert angles[0] < -45 and angles[-1] > 45
+    assert angle_after_hit(-15) == pytest.approx(-angle_after_hit(15))
+
+
+def test_bounce_angle_is_capped():
+    assert angle_after_hit(-500) == pytest.approx(-math.degrees(game.MAX_BOUNCE_ANGLE))
+    assert angle_after_hit(500) == pytest.approx(math.degrees(game.MAX_BOUNCE_ANGLE))
+
+
+def test_right_paddle_mirrors_the_angle():
+    y = RIGHT_PADDLE.y + 5
+    ball = bounce_off_paddle(Ball(y=y, vx=400), RIGHT_PADDLE, RIGHT)
+    assert ball.vx < 0
+    assert ball.vy < 0
+
+
+def test_angle_uses_where_the_ball_crossed_the_face():
+    before = Ball(x=LEFT_FACE + 0.5, y=LEFT_PADDLE.y + 10, vx=-300, vy=850)
+    after = game.move_ball(before, 1 / 60)
+    bounced = collide_with_paddles(before, after, LEFT_PADDLE, RIGHT_PADDLE)
+    expected = game.bounce_angle(before.y + (after.y - before.y) * (0.5 / (before.x - after.x)), LEFT_PADDLE)
+    assert math.atan2(bounced.vy, bounced.vx) == pytest.approx(expected)
+
+
+def test_ball_on_paddle_when_crossing_bounces_even_if_past_it_by_frame_end():
+    ball = Ball(x=LEFT_FACE + 0.5, y=286, vx=-300, vy=850)
+    assert game.advance_ball(ball, DT, LEFT_PADDLE, RIGHT_PADDLE).vx > 0
+
+
+def test_ball_above_paddle_when_crossing_is_not_bounced():
+    ball = Ball(x=LEFT_FACE + 1, y=LEFT_PADDLE.y - BALL_SIZE - 5, vx=-300, vy=850)
+    after = game.advance_ball(ball, DT, LEFT_PADDLE, RIGHT_PADDLE)
+    assert after.vx < 0
+    assert not game.overlaps_paddle(after, LEFT_PADDLE)
+
+
+@pytest.mark.parametrize("speed", [game.BALL_START_SPEED, game.BALL_MAX_SPEED, game.BALL_MAX_SPEED * 4])
+@pytest.mark.parametrize("dt", [DT, 0.1, 0.5])
+def test_fast_ball_never_tunnels_through_paddle(speed, dt):
+    ball = Ball(x=RIGHT_PADDLE.x - BALL_SIZE - 1, y=RIGHT_PADDLE.y + 30, vx=speed, vy=0)
+    after = game.advance_ball(ball, dt, LEFT_PADDLE, RIGHT_PADDLE)
+    assert after.vx < 0
+    assert after.x <= RIGHT_PADDLE.x - BALL_SIZE
+
+
+def test_paddle_moving_onto_ball_pushes_it_out():
+    ball = Ball(x=LEFT_PADDLE.x + 2, y=LEFT_PADDLE.y + PADDLE_HEIGHT - 4, vx=-300, vy=0)
+    pushed = game.push_out_of_paddle(ball, LEFT_PADDLE)
+    assert not game.overlaps_paddle(pushed, LEFT_PADDLE)
+    assert pushed.y == LEFT_PADDLE.y + PADDLE_HEIGHT
+    assert pushed.vy > 0
+    assert pushed.vx == ball.vx
+
+
+def test_push_out_never_leaves_the_board():
+    paddle = Paddle(x=game.LEFT_PADDLE_X, y=4)
+    ball = Ball(x=paddle.x + 2, y=2, vx=-300, vy=-100)
+    pushed = game.push_out_of_paddle(ball, paddle)
+    assert 0 <= pushed.y <= HEIGHT - BALL_SIZE
+    assert not game.overlaps_paddle(pushed, paddle)
+
+
+def test_ball_never_ends_a_step_inside_a_paddle():
+    rng = random.Random(7)
+    for _ in range(3000):
+        paddle_y = rng.uniform(0, HEIGHT - PADDLE_HEIGHT)
+        left = Paddle(x=game.LEFT_PADDLE_X, y=paddle_y, direction=rng.choice((-1, 0, 1)))
+        right = Paddle(x=game.RIGHT_PADDLE_X, y=rng.uniform(0, HEIGHT - PADDLE_HEIGHT), direction=rng.choice((-1, 0, 1)))
+        speed = rng.uniform(game.BALL_START_SPEED, game.BALL_MAX_SPEED)
+        angle = rng.uniform(-1.2, 1.2)
+        ball = Ball(
+            x=rng.uniform(0, 80),
+            y=rng.uniform(0, HEIGHT - BALL_SIZE),
+            vx=-speed * math.cos(angle),
+            vy=speed * math.sin(angle),
+        )
+        state = replace(new_game(), countdown=0.0, serve_timer=0.0, left=left, right=right, ball=ball)
+        for _ in range(20):
+            state = step(state, DT)
+            if state.serve_timer > 0 or state.is_over:
+                break
+            assert not game.overlaps_paddle(state.ball, state.left)
+            assert not game.overlaps_paddle(state.ball, state.right)
+            assert 0 <= state.ball.y <= HEIGHT - BALL_SIZE
+
+
+def test_long_rally_keeps_ball_on_the_board():
+    state = in_play(vx=-game.BALL_START_SPEED, vy=120)
+    for _ in range(60 * 60):
+        ball_y = state.ball.y + BALL_SIZE / 2 - PADDLE_HEIGHT / 2
+        for side in (LEFT, RIGHT):
+            state = set_direction(state, side, 0)
+        state = replace(
+            state,
+            left=replace(state.left, y=game.clamp(ball_y, 0, HEIGHT - PADDLE_HEIGHT)),
+            right=replace(state.right, y=game.clamp(ball_y, 0, HEIGHT - PADDLE_HEIGHT)),
+        )
+        state = step(state, DT)
+        assert state.left_score == state.right_score == 0
+        assert 0 <= state.ball.y <= HEIGHT - BALL_SIZE
+    assert state.ball.speed == pytest.approx(game.BALL_MAX_SPEED)
 
 
 @pytest.mark.parametrize(

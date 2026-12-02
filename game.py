@@ -14,6 +14,8 @@ BALL_SPEED_MULTIPLIER = 1.06
 BALL_MAX_SPEED = 900.0
 MAX_BOUNCE_ANGLE = math.radians(60)
 MAX_SERVE_ANGLE = math.radians(30)
+MAX_BALL_STEP = BALL_SIZE / 2
+EDGE_DEFLECT_SPEED = BALL_START_SPEED / 2
 WINNING_SCORE = 7
 COUNTDOWN_SECONDS = 3.0
 SERVE_DELAY = 1.0
@@ -130,35 +132,87 @@ def bounce_off_walls(ball):
     return ball
 
 
+def clamp(value, low, high):
+    return max(low, min(high, value))
+
+
+def overlaps_vertically(y, paddle):
+    return y + BALL_SIZE >= paddle.y and y <= paddle.y + PADDLE_HEIGHT
+
+
 def overlaps_paddle(ball, paddle):
-    return ball.y + BALL_SIZE >= paddle.y and ball.y <= paddle.y + PADDLE_HEIGHT
+    return (
+        ball.x < paddle.x + PADDLE_WIDTH
+        and ball.x + BALL_SIZE > paddle.x
+        and ball.y < paddle.y + PADDLE_HEIGHT
+        and ball.y + BALL_SIZE > paddle.y
+    )
 
 
-def hits_paddle(ball, previous_x, paddle, side):
-    if not overlaps_paddle(ball, paddle):
-        return False
-    if check_side(side) == LEFT:
-        face = paddle.x + PADDLE_WIDTH
-        return ball.vx < 0 and previous_x >= face > ball.x
-    face = paddle.x
-    return ball.vx > 0 and previous_x + BALL_SIZE <= face < ball.x + BALL_SIZE
+def face_x(paddle, side):
+    return paddle.x + PADDLE_WIDTH if check_side(side) == LEFT else paddle.x - BALL_SIZE
 
 
-def bounce_off_paddle(ball, paddle, side):
-    direction = 1 if check_side(side) == LEFT else -1
-    x = paddle.x + PADDLE_WIDTH if side == LEFT else paddle.x - BALL_SIZE
+def impact_y(before, after, paddle, side):
+    face = face_x(paddle, side)
+    if side == LEFT:
+        crossed = before.vx < 0 and before.x >= face > after.x
+    else:
+        crossed = before.vx > 0 and before.x <= face < after.x
+    if not crossed:
+        return None
+    fraction = (before.x - face) / (before.x - after.x)
+    y = before.y + (after.y - before.y) * fraction
+    return y if overlaps_vertically(y, paddle) else None
+
+
+def bounce_angle(y, paddle):
     reach = PADDLE_HEIGHT / 2 + BALL_SIZE / 2
-    offset = ((ball.y + BALL_SIZE / 2) - (paddle.y + PADDLE_HEIGHT / 2)) / reach
-    angle = max(-1.0, min(1.0, offset)) * MAX_BOUNCE_ANGLE
+    offset = ((y + BALL_SIZE / 2) - (paddle.y + PADDLE_HEIGHT / 2)) / reach
+    return clamp(offset, -1.0, 1.0) * MAX_BOUNCE_ANGLE
+
+
+def bounce_off_paddle(ball, paddle, side, y=None):
+    y = ball.y if y is None else y
+    direction = 1 if check_side(side) == LEFT else -1
+    angle = bounce_angle(y, paddle)
     speed = min(ball.speed * BALL_SPEED_MULTIPLIER, BALL_MAX_SPEED)
-    return Ball(x=x, y=ball.y, vx=direction * speed * math.cos(angle), vy=speed * math.sin(angle))
+    return Ball(
+        x=face_x(paddle, side),
+        y=clamp(y, 0.0, HEIGHT - BALL_SIZE),
+        vx=direction * speed * math.cos(angle),
+        vy=speed * math.sin(angle),
+    )
 
 
-def collide_with_paddles(ball, previous_x, left, right):
-    if hits_paddle(ball, previous_x, left, LEFT):
-        return bounce_off_paddle(ball, left, LEFT)
-    if hits_paddle(ball, previous_x, right, RIGHT):
-        return bounce_off_paddle(ball, right, RIGHT)
+def push_out_of_paddle(ball, paddle):
+    if not overlaps_paddle(ball, paddle):
+        return ball
+    speed = max(abs(ball.vy), EDGE_DEFLECT_SPEED)
+    above = (paddle.y - BALL_SIZE, -speed)
+    below = (paddle.y + PADDLE_HEIGHT, speed)
+    prefer_above = ball.y + BALL_SIZE / 2 < paddle.y + PADDLE_HEIGHT / 2
+    first, second = (above, below) if prefer_above else (below, above)
+    y, vy = first if 0 <= first[0] <= HEIGHT - BALL_SIZE else second
+    return replace(ball, y=y, vy=vy)
+
+
+def collide_with_paddles(before, after, left, right):
+    for paddle, side in ((left, LEFT), (right, RIGHT)):
+        y = impact_y(before, after, paddle, side)
+        if y is not None:
+            return bounce_off_paddle(after, paddle, side, y)
+    return push_out_of_paddle(push_out_of_paddle(after, left), right)
+
+
+def advance_ball(ball, dt, left, right):
+    steps = max(1, math.ceil(ball.speed * dt / MAX_BALL_STEP))
+    sub_dt = dt / steps
+    for _ in range(steps):
+        moved = bounce_off_walls(move_ball(ball, sub_dt))
+        ball = collide_with_paddles(ball, moved, left, right)
+        if scoring_side(ball):
+            break
     return ball
 
 
@@ -208,10 +262,7 @@ def step(state, dt, serve_angle=0.0):
         if timer > 0:
             return replace(state, serve_timer=timer)
         return serve_ball(state, serve_angle)
-    previous_x = state.ball.x
-    ball = move_ball(state.ball, dt)
-    ball = bounce_off_walls(ball)
-    ball = collide_with_paddles(ball, previous_x, state.left, state.right)
+    ball = advance_ball(state.ball, dt, state.left, state.right)
     state = replace(state, ball=ball)
     scorer = scoring_side(ball)
     return award_point(state, scorer) if scorer else state

@@ -54,6 +54,16 @@ Open the Streamlit URL in two browser windows (or on two machines):
   - **before or after a match:** nothing changes in the results.
 - The remaining player keeps the room and a new opponent can join it. Lost connections are detected within about 10 seconds. A room is removed from the server as soon as its last player leaves.
 
+## Ball physics
+
+- The ball bounces off the top and bottom walls and speeds up 6% on every paddle hit (up to a cap).
+- **Where it hits the paddle sets the bounce angle:** dead center returns it straight, and the closer to either end the steeper the angle, up to 60°.
+- Ball movement is checked in small steps and paddle hits are measured at the exact moment the ball reaches the paddle face, so a fast ball can't pass through a paddle and the ball never gets stuck inside one.
+
+## Look and feel
+
+The game board uses a simple retro CRT style: black screen with scanlines, green phosphor glow, blocky pixel-font scores and countdown, and a dotted center net. The Streamlit pages use a matching dark, monospace theme from `.streamlit/config.toml`; delete that file to go back to Streamlit's default theme.
+
 ## Configuration
 
 | Variable | Default | Purpose |
@@ -75,6 +85,7 @@ To play across machines, run the server with `PONG_HOST=0.0.0.0` and start Strea
 | `protocol.py` | Shared input names and name/room validation |
 | `app.py` | Streamlit entry point: page navigation and the Play page (lobby, embedded game) |
 | `views/leaderboard.py` | Leaderboard page: summary, wins-per-player chart, standings table, recent matches filterable by player |
+| `.streamlit/config.toml` | Retro Streamlit theme (dark, monospace, green accent) |
 | `components/game.html` | Canvas game client embedded by Streamlit after joining: connects with the room code and name, sends up/down keys, draws ball, paddles and score |
 | `tests/` | pytest suite for game logic, database, protocol and lobby |
 

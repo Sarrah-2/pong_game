@@ -8,13 +8,13 @@ CHART_LIMIT = 15
 RECENT_LIMITS = (10, 25, 50, 100)
 ALL_PLAYERS = "All players"
 THEMES = {
-    "light": {"bar": "#2a78d6", "text": "#31333f"},
-    "dark": {"bar": "#3987e5", "text": "#fafafa"},
+    "light": {"bar": "#1f8f3e", "text": "#31333f"},
+    "dark": {"bar": "#27ae4a", "text": "#e8ffe8"},
 }
 
 
 def theme():
-    current = getattr(getattr(st.context, "theme", None), "type", None)
+    current = st.get_option("theme.base") or getattr(getattr(st.context, "theme", None), "type", None)
     return THEMES["dark" if current == "dark" else "light"]
 
 

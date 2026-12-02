@@ -4,27 +4,31 @@
 <meta charset="utf-8">
 <style>
   :root {
-    --bg: #0e1117;
-    --panel: #161b22;
-    --line: #30363d;
-    --text: #e6edf3;
-    --muted: #8b949e;
-    --you: #4cc2ff;
-    --ready: #3fb950;
+    --bg: #000;
+    --screen: #050805;
+    --phosphor: #e8ffe8;
+    --dim: #6b8a6b;
+    --line: #1f3a1f;
+    --you: #39ff6a;
+    --font: "Courier New", ui-monospace, Menlo, Consolas, monospace;
   }
   * { box-sizing: border-box; }
   body {
     margin: 0;
-    font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
-    color: var(--text);
+    font-family: var(--font);
+    color: var(--phosphor);
     background: transparent;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
   }
   #wrap {
     max-width: 840px;
     margin: 0 auto;
-    padding: 4px 10px 0;
+    padding: 6px 12px 0;
     background: var(--bg);
-    border-radius: 12px;
+    border: 2px solid #1a1a1a;
+    border-radius: 14px;
+    box-shadow: inset 0 0 0 4px #0b0b0b;
   }
   #hud {
     display: grid;
@@ -32,51 +36,70 @@
     align-items: center;
     gap: 12px;
     padding: 8px 4px;
-    font-size: 15px;
+    font-size: 14px;
+    font-weight: 700;
   }
   #right-player { text-align: right; }
-  #status { color: var(--muted); text-align: center; font-variant-numeric: tabular-nums; }
-  .you { color: var(--you); font-weight: 600; }
-  .muted { color: var(--muted); }
-  .ready { color: var(--ready); }
+  #status { color: var(--dim); text-align: center; white-space: nowrap; }
+  .you { color: var(--you); text-shadow: 0 0 6px rgba(57, 255, 106, 0.6); }
+  .muted { color: var(--dim); }
+  .ready { color: var(--you); }
+  .screen {
+    position: relative;
+    border: 2px solid var(--line);
+    border-radius: 10px;
+    overflow: hidden;
+    background: var(--screen);
+    box-shadow: 0 0 24px rgba(57, 255, 106, 0.08);
+  }
+  .screen:focus-within { border-color: var(--you); }
+  .screen::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background:
+      repeating-linear-gradient(to bottom, transparent 0, transparent 2px, rgba(0, 0, 0, 0.28) 3px),
+      radial-gradient(ellipse at center, transparent 60%, rgba(0, 0, 0, 0.45) 100%);
+  }
   canvas {
     display: block;
     width: 100%;
     height: auto;
-    background: var(--bg);
-    border: 1px solid var(--line);
-    border-radius: 8px;
     outline: none;
     cursor: pointer;
   }
-  canvas:focus { border-color: var(--you); }
   #footer {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 12px;
     padding: 8px 4px 10px;
-    min-height: 52px;
+    min-height: 54px;
   }
-  #help { color: var(--muted); font-size: 13px; }
+  #help { color: var(--dim); font-size: 12px; }
   kbd {
-    background: var(--panel);
-    border: 1px solid var(--line);
-    border-radius: 4px;
-    padding: 1px 5px;
-    font-size: 12px;
+    color: var(--phosphor);
+    border: 1px solid var(--dim);
+    border-radius: 2px;
+    padding: 0 5px;
+    font-family: var(--font);
+    font-size: 11px;
   }
   #action {
     font: inherit;
-    font-weight: 600;
-    color: var(--bg);
-    background: var(--you);
-    border: none;
-    border-radius: 6px;
-    padding: 8px 18px;
+    font-weight: 700;
+    letter-spacing: 0.12em;
+    color: var(--you);
+    background: transparent;
+    border: 2px solid var(--you);
+    border-radius: 2px;
+    padding: 7px 16px;
     cursor: pointer;
+    text-shadow: 0 0 6px rgba(57, 255, 106, 0.6);
   }
-  #action:disabled { background: var(--line); color: var(--muted); cursor: default; }
+  #action:hover:not(:disabled) { background: var(--you); color: #000; text-shadow: none; }
+  #action:disabled { color: var(--dim); border-color: var(--dim); text-shadow: none; cursor: default; }
   #action[hidden] { display: none; }
 </style>
 </head>
@@ -87,7 +110,7 @@
     <div id="status">Connecting…</div>
     <div id="right-player"></div>
   </div>
-  <canvas id="board" width="800" height="500" tabindex="0"></canvas>
+  <div class="screen"><canvas id="board" width="800" height="500" tabindex="0"></canvas></div>
   <div id="footer">
     <div id="help">Click the board, then <kbd>W</kbd>/<kbd>S</kbd> or <kbd>↑</kbd>/<kbd>↓</kbd> to move · <kbd>Space</kbd> to ready up or rematch</div>
     <button id="action" type="button" hidden>Ready</button>
@@ -103,7 +126,20 @@
   const actionEl = document.getElementById("action");
   const playerEls = { left: document.getElementById("left-player"), right: document.getElementById("right-player") };
   const keyMap = { w: "up", W: "up", ArrowUp: "up", s: "down", S: "down", ArrowDown: "down" };
-  const colors = { bg: "#0e1117", line: "#30363d", text: "#e6edf3", muted: "#8b949e", you: "#4cc2ff", ready: "#3fb950" };
+  const colors = { bg: "#050805", net: "#2c4a2c", text: "#e8ffe8", muted: "#6b8a6b", you: "#39ff6a", ready: "#39ff6a" };
+  const font = '"Courier New", ui-monospace, Menlo, Consolas, monospace';
+  const pixelDigits = [
+    ["111", "101", "101", "101", "111"],
+    ["010", "110", "010", "010", "111"],
+    ["111", "001", "111", "100", "111"],
+    ["111", "001", "111", "001", "111"],
+    ["101", "101", "111", "001", "001"],
+    ["111", "100", "111", "001", "111"],
+    ["111", "100", "111", "101", "111"],
+    ["111", "001", "001", "001", "001"],
+    ["111", "101", "111", "101", "111"],
+    ["111", "101", "111", "001", "111"],
+  ];
   const activeStatuses = new Set(["countdown", "playing"]);
   const readyStatuses = new Set(["ready_check", "finished"]);
 
@@ -230,7 +266,7 @@
   }
 
   function statusText() {
-    if (fatal) return fatal;
+    if (fatal) return "Not connected";
     if (!state) return "Connecting to room " + settings.room + "…";
     const game = state.game;
     if (departure && state.status === "waiting") return "Opponent disconnected";
@@ -279,7 +315,7 @@
     const game = state.game;
     if (state.status === "playing") return null;
     if (state.status === "countdown") {
-      return { dim: 0.35, lines: [[String(Math.max(1, Math.ceil(game.countdown))), 140, colors.you], ["Get ready!", 24, colors.text]] };
+      return { dim: 0.35, digit: Math.max(1, Math.ceil(game.countdown)), lines: [["Get ready!", 24, colors.text]] };
     }
     if (departure && state.status === "waiting") return departureOverlay(game);
     if (game && game.winner && (state.status === "finished" || state.status === "waiting")) {
@@ -290,7 +326,7 @@
         lines: [
           [title, 48, game.winner === side ? colors.ready : colors.text],
           [score, 30, colors.text],
-          [state.status === "finished" ? rematchLine() : "Waiting for an opponent · room " + state.room, 18, colors.muted],
+          [state.status === "finished" ? rematchLine() : "Waiting for an opponent · room " + state.room, 18, colors.muted, state.status === "finished"],
         ],
       };
     }
@@ -299,7 +335,7 @@
     }
     const waitingOn = me() && me().ready && opponent() ? "Waiting for " + opponent().name + "…" : "Press Space or click Ready";
     const target = game ? game.winning_score : winningScore;
-    return { lines: [[target ? "First to " + target + " wins" : "Get ready", 30, colors.text], [waitingOn, 20, colors.muted]] };
+    return { lines: [[target ? "First to " + target + " wins" : "Get ready", 30, colors.text], [waitingOn, 20, colors.muted, true]] };
   }
 
   function playerName(which) {
@@ -324,28 +360,45 @@
     return { lines };
   }
 
+  function glow(color, blur) {
+    ctx.shadowColor = color;
+    ctx.shadowBlur = blur;
+  }
+
+  function drawPixelNumber(value, centerX, top, cell, color) {
+    const text = String(value);
+    const width = text.length * 4 * cell - cell;
+    let x = centerX - width / 2;
+    ctx.fillStyle = color;
+    for (const char of text) {
+      pixelDigits[Number(char)].forEach((row, rowIndex) => {
+        for (let column = 0; column < 3; column += 1) {
+          if (row[column] === "1") ctx.fillRect(x + column * cell, top + rowIndex * cell, cell, cell);
+        }
+      });
+      x += 4 * cell;
+    }
+  }
+
   function drawCourt() {
+    ctx.shadowBlur = 0;
     ctx.fillStyle = colors.bg;
     ctx.fillRect(0, 0, board.width, board.height);
-    ctx.strokeStyle = colors.line;
-    ctx.lineWidth = 4;
-    ctx.setLineDash([14, 14]);
-    ctx.beginPath();
-    ctx.moveTo(board.width / 2, 0);
-    ctx.lineTo(board.width / 2, board.height);
-    ctx.stroke();
-    ctx.setLineDash([]);
+    ctx.fillStyle = colors.net;
+    for (let y = 6; y < board.height; y += 24) {
+      ctx.fillRect(board.width / 2 - 3, y, 6, 12);
+    }
   }
 
   function drawScore(game) {
     const left = game ? game.paddles.left.score : 0;
     const right = game ? game.paddles.right.score : 0;
-    ctx.fillStyle = colors.line;
-    ctx.font = "bold 72px ui-monospace, Menlo, monospace";
-    ctx.textAlign = "center";
-    ctx.textBaseline = "top";
-    ctx.fillText(left, board.width / 4, 24);
-    ctx.fillText(right, (board.width * 3) / 4, 24);
+    ctx.globalAlpha = 0.55;
+    glow(colors.text, 8);
+    drawPixelNumber(left, board.width / 4, 28, 10, colors.text);
+    drawPixelNumber(right, (board.width * 3) / 4, 28, 10, colors.text);
+    ctx.globalAlpha = 1;
+    ctx.shadowBlur = 0;
   }
 
   function drawPaddles(game) {
@@ -355,42 +408,65 @@
       right: { x: board.width - 24 - board.paddle_width, y: startY },
     };
     for (const which of ["left", "right"]) {
-      ctx.fillStyle = which === side ? colors.you : colors.text;
+      const color = which === side ? colors.you : colors.text;
+      glow(color, 14);
+      ctx.fillStyle = color;
       ctx.fillRect(paddles[which].x, paddles[which].y, board.paddle_width, board.paddle_height);
     }
+    ctx.shadowBlur = 0;
   }
 
   function drawBall(game) {
     if (!game || game.winner || state.status === "countdown") return;
+    glow(colors.text, 16);
     ctx.fillStyle = colors.text;
     ctx.fillRect(game.ball.x, game.ball.y, board.ball_size, board.ball_size);
+    ctx.shadowBlur = 0;
   }
 
-  function drawOverlay() {
+  function drawOverlay(now) {
     const content = overlay();
     if (!content) return;
-    ctx.fillStyle = "rgba(14, 17, 23, " + (content.dim === undefined ? 0.7 : content.dim) + ")";
+    ctx.fillStyle = "rgba(0, 0, 0, " + (content.dim === undefined ? 0.72 : content.dim) + ")";
     ctx.fillRect(0, 0, board.width, board.height);
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     const gap = 18;
-    const total = content.lines.reduce((sum, [, size]) => sum + size, 0) + gap * (content.lines.length - 1);
+    const digitCell = 24;
+    const digitHeight = content.digit ? 5 * digitCell + gap * 2 : 0;
+    const total = digitHeight + content.lines.reduce((sum, [, size]) => sum + size, 0) + gap * (content.lines.length - 1);
     let y = (board.height - total) / 2;
-    for (const [text, size, color] of content.lines) {
-      ctx.fillStyle = color;
-      ctx.font = (size >= 40 ? "700 " : "600 ") + size + "px ui-sans-serif, system-ui, sans-serif";
-      ctx.fillText(text, board.width / 2, y + size / 2);
+    if (content.digit) {
+      glow(colors.you, 24);
+      drawPixelNumber(content.digit, board.width / 2, y, digitCell, colors.you);
+      y += digitHeight;
+    }
+    const blinkOff = Math.floor(now / 500) % 2 === 1;
+    for (const [text, size, color, blink] of content.lines) {
+      if (!(blink && blinkOff)) {
+        const label = text.toUpperCase();
+        let fitted = size;
+        ctx.font = "bold " + fitted + "px " + font;
+        while (fitted > 10 && ctx.measureText(label).width > board.width - 48) {
+          fitted -= 1;
+          ctx.font = "bold " + fitted + "px " + font;
+        }
+        glow(color, size >= 30 ? 12 : 6);
+        ctx.fillStyle = color;
+        ctx.fillText(label, board.width / 2, y + size / 2);
+      }
       y += size + gap;
     }
+    ctx.shadowBlur = 0;
   }
 
-  function draw() {
+  function draw(now) {
     const game = state && state.game;
     drawCourt();
     drawScore(game);
     drawPaddles(game);
     drawBall(game);
-    drawOverlay();
+    drawOverlay(now || 0);
     requestAnimationFrame(draw);
   }
 
