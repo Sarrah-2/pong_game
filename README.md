@@ -59,16 +59,16 @@ To play across machines, run the server with `PONG_HOST=0.0.0.0` and start Strea
 
 | File | Role |
 | --- | --- |
-| `game.py` | Pure game logic: physics, scoring, serving (no networking or DB code) |
+| `game.py` | Pure functions over an immutable `GameState`: paddle and ball movement, wall bounces, paddle collisions, scoring (no networking or DB code) |
 | `server.py` | WebSocket server: rooms, tick loop, input handling, match results |
 | `db.py` | SQLite access for `players`, `rooms`, `matches` |
 | `protocol.py` | Shared input names and name/room validation |
 | `app.py` | Streamlit UI |
 | `client.html` | Browser game client embedded by Streamlit |
-| `tests/` | Unit tests for game logic and the database |
+| `tests/` | pytest suite for game logic, database, protocol and lobby |
 
 ## Tests
 
 ```bash
-python -m unittest discover -s tests
+pytest
 ```

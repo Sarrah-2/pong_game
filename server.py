@@ -2,6 +2,7 @@ import asyncio
 import json
 import logging
 import os
+import random
 from urllib.parse import parse_qs, urlparse
 
 import websockets
@@ -69,7 +70,7 @@ class Room:
                 )
                 for side in game.SIDES
             },
-            "game": self.game.to_dict() if self.game is not None else None,
+            "game": game.to_dict(self.game) if self.game is not None else None,
         }
 
 
@@ -125,7 +126,7 @@ class PongServer:
         if key == INPUT_READY:
             self.mark_ready(room, side)
         elif key in DIRECTIONS and room.running:
-            room.game.set_direction(side, DIRECTIONS[key])
+            room.game = game.set_direction(room.game, side, DIRECTIONS[key])
 
     def mark_ready(self, room, side):
         if room.running or side not in room.seats:
@@ -139,7 +140,7 @@ class PongServer:
     def start_match(self, room):
         for seat in room.seats.values():
             seat.ready = False
-        room.game = game.PongGame()
+        room.game = game.new_game(serve_direction=random.choice((-1, 1)))
         room.match_players = {side: seat.player_id for side, seat in room.seats.items()}
         db.set_room_status(room.room_id, "playing")
         room.task = asyncio.create_task(self.run_match(room))
@@ -147,11 +148,10 @@ class PongServer:
 
     async def run_match(self, room):
         loop = asyncio.get_running_loop()
-        match = room.game
         next_tick = loop.time()
         try:
-            while not match.is_over:
-                match.step(TICK)
+            while not room.game.is_over:
+                room.game = game.step(room.game, TICK, random_serve_angle())
                 self.broadcast(room)
                 next_tick += TICK
                 await asyncio.sleep(max(0.0, next_tick - loop.time()))
@@ -173,8 +173,8 @@ class PongServer:
             room.room_id,
             players[game.LEFT],
             players[game.RIGHT],
-            match.score(game.LEFT),
-            match.score(game.RIGHT),
+            match.left_score,
+            match.right_score,
             players[match.winner],
             forfeit=match.forfeited,
         )
@@ -189,7 +189,7 @@ class PongServer:
         for remaining in room.seats.values():
             remaining.ready = False
         if room.running:
-            room.game.forfeit(side)
+            room.game = game.forfeit(room.game, side)
             return
         if room.is_empty:
             self.close_room(room)
@@ -201,6 +201,10 @@ class PongServer:
             del self.rooms[room.code]
         db.set_room_status(room.room_id, "closed")
         log.info("room %s closed", room.code)
+
+
+def random_serve_angle():
+    return random.uniform(-game.MAX_SERVE_ANGLE, game.MAX_SERVE_ANGLE)
 
 
 def request_path(websocket):

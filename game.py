@@ -1,5 +1,6 @@
 import math
-import random
+from dataclasses import dataclass, replace
+from typing import Optional
 
 WIDTH = 800
 HEIGHT = 500
@@ -21,13 +22,48 @@ LEFT = "left"
 RIGHT = "right"
 SIDES = (LEFT, RIGHT)
 
+LEFT_PADDLE_X = PADDLE_MARGIN
+RIGHT_PADDLE_X = WIDTH - PADDLE_MARGIN - PADDLE_WIDTH
+PADDLE_START_Y = (HEIGHT - PADDLE_HEIGHT) / 2
+BALL_START_X = (WIDTH - BALL_SIZE) / 2
+BALL_START_Y = (HEIGHT - BALL_SIZE) / 2
 
-def other_side(side):
-    if side == LEFT:
-        return RIGHT
-    if side == RIGHT:
-        return LEFT
-    raise ValueError(f"unknown side: {side!r}")
+
+@dataclass(frozen=True)
+class Paddle:
+    x: float
+    y: float = PADDLE_START_Y
+    direction: int = 0
+
+
+@dataclass(frozen=True)
+class Ball:
+    x: float = BALL_START_X
+    y: float = BALL_START_Y
+    vx: float = 0.0
+    vy: float = 0.0
+
+    @property
+    def speed(self):
+        return math.hypot(self.vx, self.vy)
+
+
+@dataclass(frozen=True)
+class GameState:
+    left: Paddle = Paddle(LEFT_PADDLE_X)
+    right: Paddle = Paddle(RIGHT_PADDLE_X)
+    ball: Ball = Ball()
+    left_score: int = 0
+    right_score: int = 0
+    winning_score: int = WINNING_SCORE
+    serve_timer: float = START_DELAY
+    serve_direction: int = 1
+    winner: Optional[str] = None
+    forfeited: bool = False
+
+    @property
+    def is_over(self):
+        return self.winner is not None
 
 
 def config():
@@ -40,163 +76,153 @@ def config():
     }
 
 
-class Paddle:
-    def __init__(self, x):
-        self.x = x
-        self.y = (HEIGHT - PADDLE_HEIGHT) / 2
-        self.direction = 0
-        self.score = 0
-
-    def update(self, dt):
-        self.y += self.direction * PADDLE_SPEED * dt
-        self.y = max(0.0, min(HEIGHT - PADDLE_HEIGHT, self.y))
-
-    def to_dict(self):
-        return {"x": self.x, "y": round(self.y, 2), "score": self.score}
+def check_side(side):
+    if side not in SIDES:
+        raise ValueError(f"unknown side: {side!r}")
+    return side
 
 
-class Ball:
-    def __init__(self):
-        self.x = 0.0
-        self.y = 0.0
-        self.vx = 0.0
-        self.vy = 0.0
-        self.center()
-
-    def center(self):
-        self.x = (WIDTH - BALL_SIZE) / 2
-        self.y = (HEIGHT - BALL_SIZE) / 2
-        self.vx = 0.0
-        self.vy = 0.0
-
-    @property
-    def speed(self):
-        return math.hypot(self.vx, self.vy)
-
-    def to_dict(self):
-        return {"x": round(self.x, 2), "y": round(self.y, 2)}
+def other_side(side):
+    return RIGHT if check_side(side) == LEFT else LEFT
 
 
-class PongGame:
-    def __init__(self, winning_score=WINNING_SCORE, seed=None):
-        if winning_score < 1:
-            raise ValueError("winning_score must be at least 1")
-        self.winning_score = winning_score
-        self.rng = random.Random(seed)
-        self.paddles = {
-            LEFT: Paddle(PADDLE_MARGIN),
-            RIGHT: Paddle(WIDTH - PADDLE_MARGIN - PADDLE_WIDTH),
-        }
-        self.ball = Ball()
-        self.serve_timer = START_DELAY
-        self.serve_direction = self.rng.choice((-1, 1))
-        self.winner = None
-        self.forfeited = False
+def new_game(winning_score=WINNING_SCORE, serve_direction=1):
+    if winning_score < 1:
+        raise ValueError("winning_score must be at least 1")
+    if serve_direction not in (-1, 1):
+        raise ValueError("serve_direction must be -1 or 1")
+    return GameState(winning_score=winning_score, serve_direction=serve_direction)
 
-    @property
-    def is_over(self):
-        return self.winner is not None
 
-    def score(self, side):
-        return self.paddles[side].score
+def get_paddle(state, side):
+    return state.left if check_side(side) == LEFT else state.right
 
-    def set_direction(self, side, direction):
-        if side not in self.paddles:
-            raise ValueError(f"unknown side: {side!r}")
-        if direction not in (-1, 0, 1):
-            raise ValueError(f"invalid direction: {direction!r}")
-        self.paddles[side].direction = direction
 
-    def forfeit(self, side):
-        if self.is_over:
-            return
-        self.winner = other_side(side)
-        self.forfeited = True
-        self.ball.center()
+def get_score(state, side):
+    return state.left_score if check_side(side) == LEFT else state.right_score
 
-    def step(self, dt):
-        if self.is_over or dt <= 0:
-            return
-        for paddle in self.paddles.values():
-            paddle.update(dt)
-        if self.serve_timer > 0:
-            self.serve_timer = max(0.0, self.serve_timer - dt)
-            if self.serve_timer == 0:
-                self._launch_ball()
-            return
-        self._move_ball(dt)
 
-    def _launch_ball(self):
-        angle = self.rng.uniform(-MAX_SERVE_ANGLE, MAX_SERVE_ANGLE)
-        self.ball.vx = self.serve_direction * BALL_START_SPEED * math.cos(angle)
-        self.ball.vy = BALL_START_SPEED * math.sin(angle)
+def set_direction(state, side, direction):
+    if direction not in (-1, 0, 1):
+        raise ValueError(f"invalid direction: {direction!r}")
+    paddle = replace(get_paddle(state, side), direction=direction)
+    return replace(state, left=paddle) if side == LEFT else replace(state, right=paddle)
 
-    def _move_ball(self, dt):
-        ball = self.ball
-        previous_x = ball.x
-        ball.x += ball.vx * dt
-        ball.y += ball.vy * dt
-        self._bounce_off_walls()
-        self._bounce_off_paddles(previous_x)
-        if ball.x + BALL_SIZE < 0:
-            self._award_point(RIGHT)
-        elif ball.x > WIDTH:
-            self._award_point(LEFT)
 
-    def _bounce_off_walls(self):
-        ball = self.ball
-        if ball.y < 0:
-            ball.y = -ball.y
-            ball.vy = abs(ball.vy)
-        elif ball.y + BALL_SIZE > HEIGHT:
-            ball.y = 2 * (HEIGHT - BALL_SIZE) - ball.y
-            ball.vy = -abs(ball.vy)
+def move_paddle(paddle, dt):
+    y = paddle.y + paddle.direction * PADDLE_SPEED * dt
+    return replace(paddle, y=max(0.0, min(HEIGHT - PADDLE_HEIGHT, y)))
 
-    def _bounce_off_paddles(self, previous_x):
-        ball = self.ball
-        left = self.paddles[LEFT]
-        right = self.paddles[RIGHT]
-        left_face = left.x + PADDLE_WIDTH
-        right_face = right.x
-        if ball.vx < 0 and previous_x >= left_face > ball.x:
-            if self._overlaps_paddle(left):
-                ball.x = left_face
-                self._deflect(left, 1)
-        elif ball.vx > 0 and previous_x + BALL_SIZE <= right_face < ball.x + BALL_SIZE:
-            if self._overlaps_paddle(right):
-                ball.x = right_face - BALL_SIZE
-                self._deflect(right, -1)
 
-    def _overlaps_paddle(self, paddle):
-        ball = self.ball
-        return ball.y + BALL_SIZE >= paddle.y and ball.y <= paddle.y + PADDLE_HEIGHT
+def move_ball(ball, dt):
+    return replace(ball, x=ball.x + ball.vx * dt, y=ball.y + ball.vy * dt)
 
-    def _deflect(self, paddle, direction):
-        ball = self.ball
-        ball_center = ball.y + BALL_SIZE / 2
-        paddle_center = paddle.y + PADDLE_HEIGHT / 2
-        reach = PADDLE_HEIGHT / 2 + BALL_SIZE / 2
-        offset = max(-1.0, min(1.0, (ball_center - paddle_center) / reach))
-        angle = offset * MAX_BOUNCE_ANGLE
-        speed = min(ball.speed * BALL_SPEED_MULTIPLIER, BALL_MAX_SPEED)
-        ball.vx = direction * speed * math.cos(angle)
-        ball.vy = speed * math.sin(angle)
 
-    def _award_point(self, side):
-        self.paddles[side].score += 1
-        self.ball.center()
-        if self.paddles[side].score >= self.winning_score:
-            self.winner = side
-            return
-        self.serve_direction = -1 if side == RIGHT else 1
-        self.serve_timer = SERVE_DELAY
+def bounce_off_walls(ball):
+    if ball.y < 0:
+        return replace(ball, y=-ball.y, vy=abs(ball.vy))
+    if ball.y + BALL_SIZE > HEIGHT:
+        return replace(ball, y=2 * (HEIGHT - BALL_SIZE) - ball.y, vy=-abs(ball.vy))
+    return ball
 
-    def to_dict(self):
-        return {
-            "paddles": {side: paddle.to_dict() for side, paddle in self.paddles.items()},
-            "ball": self.ball.to_dict(),
-            "serve_timer": round(self.serve_timer, 2),
-            "winning_score": self.winning_score,
-            "winner": self.winner,
-            "forfeited": self.forfeited,
-        }
+
+def overlaps_paddle(ball, paddle):
+    return ball.y + BALL_SIZE >= paddle.y and ball.y <= paddle.y + PADDLE_HEIGHT
+
+
+def hits_paddle(ball, previous_x, paddle, side):
+    if not overlaps_paddle(ball, paddle):
+        return False
+    if check_side(side) == LEFT:
+        face = paddle.x + PADDLE_WIDTH
+        return ball.vx < 0 and previous_x >= face > ball.x
+    face = paddle.x
+    return ball.vx > 0 and previous_x + BALL_SIZE <= face < ball.x + BALL_SIZE
+
+
+def bounce_off_paddle(ball, paddle, side):
+    direction = 1 if check_side(side) == LEFT else -1
+    x = paddle.x + PADDLE_WIDTH if side == LEFT else paddle.x - BALL_SIZE
+    reach = PADDLE_HEIGHT / 2 + BALL_SIZE / 2
+    offset = ((ball.y + BALL_SIZE / 2) - (paddle.y + PADDLE_HEIGHT / 2)) / reach
+    angle = max(-1.0, min(1.0, offset)) * MAX_BOUNCE_ANGLE
+    speed = min(ball.speed * BALL_SPEED_MULTIPLIER, BALL_MAX_SPEED)
+    return Ball(x=x, y=ball.y, vx=direction * speed * math.cos(angle), vy=speed * math.sin(angle))
+
+
+def collide_with_paddles(ball, previous_x, left, right):
+    if hits_paddle(ball, previous_x, left, LEFT):
+        return bounce_off_paddle(ball, left, LEFT)
+    if hits_paddle(ball, previous_x, right, RIGHT):
+        return bounce_off_paddle(ball, right, RIGHT)
+    return ball
+
+
+def scoring_side(ball):
+    if ball.x + BALL_SIZE < 0:
+        return RIGHT
+    if ball.x > WIDTH:
+        return LEFT
+    return None
+
+
+def award_point(state, side):
+    left_score = state.left_score + (1 if check_side(side) == LEFT else 0)
+    right_score = state.right_score + (1 if side == RIGHT else 0)
+    winner = side if max(left_score, right_score) >= state.winning_score else None
+    return replace(
+        state,
+        left_score=left_score,
+        right_score=right_score,
+        ball=Ball(),
+        winner=winner,
+        serve_timer=0.0 if winner else SERVE_DELAY,
+        serve_direction=-1 if side == RIGHT else 1,
+    )
+
+
+def serve_ball(state, angle=0.0):
+    angle = max(-MAX_SERVE_ANGLE, min(MAX_SERVE_ANGLE, angle))
+    ball = Ball(
+        vx=state.serve_direction * BALL_START_SPEED * math.cos(angle),
+        vy=BALL_START_SPEED * math.sin(angle),
+    )
+    return replace(state, ball=ball, serve_timer=0.0)
+
+
+def step(state, dt, serve_angle=0.0):
+    if state.is_over or dt <= 0:
+        return state
+    state = replace(state, left=move_paddle(state.left, dt), right=move_paddle(state.right, dt))
+    if state.serve_timer > 0:
+        timer = max(0.0, state.serve_timer - dt)
+        if timer > 0:
+            return replace(state, serve_timer=timer)
+        return serve_ball(state, serve_angle)
+    previous_x = state.ball.x
+    ball = move_ball(state.ball, dt)
+    ball = bounce_off_walls(ball)
+    ball = collide_with_paddles(ball, previous_x, state.left, state.right)
+    state = replace(state, ball=ball)
+    scorer = scoring_side(ball)
+    return award_point(state, scorer) if scorer else state
+
+
+def forfeit(state, side):
+    if state.is_over:
+        return state
+    return replace(state, winner=other_side(side), forfeited=True, ball=Ball())
+
+
+def to_dict(state):
+    return {
+        "paddles": {
+            LEFT: {"x": state.left.x, "y": round(state.left.y, 2), "score": state.left_score},
+            RIGHT: {"x": state.right.x, "y": round(state.right.y, 2), "score": state.right_score},
+        },
+        "ball": {"x": round(state.ball.x, 2), "y": round(state.ball.y, 2)},
+        "serve_timer": round(state.serve_timer, 2),
+        "winning_score": state.winning_score,
+        "winner": state.winner,
+        "forfeited": state.forfeited,
+    }
