@@ -10,7 +10,6 @@
     --text: #e6edf3;
     --muted: #8b949e;
     --you: #4cc2ff;
-    --them: #e6edf3;
     --ready: #3fb950;
   }
   * { box-sizing: border-box; }
@@ -20,7 +19,13 @@
     color: var(--text);
     background: transparent;
   }
-  #wrap { max-width: 820px; margin: 0 auto; }
+  #wrap {
+    max-width: 840px;
+    margin: 0 auto;
+    padding: 4px 10px 0;
+    background: var(--bg);
+    border-radius: 12px;
+  }
   #hud {
     display: grid;
     grid-template-columns: 1fr auto 1fr;
@@ -29,9 +34,10 @@
     padding: 8px 4px;
     font-size: 15px;
   }
-  #hud .right { text-align: right; }
+  #right-player { text-align: right; }
   #status { color: var(--muted); text-align: center; font-variant-numeric: tabular-nums; }
   .you { color: var(--you); font-weight: 600; }
+  .muted { color: var(--muted); }
   .ready { color: var(--ready); }
   canvas {
     display: block;
@@ -59,20 +65,23 @@
   <div id="hud">
     <div id="left-player"></div>
     <div id="status">Connecting…</div>
-    <div id="right-player" class="right"></div>
+    <div id="right-player"></div>
   </div>
   <canvas id="board" width="800" height="500" tabindex="0"></canvas>
   <div id="help">Click the board, then <kbd>W</kbd>/<kbd>S</kbd> or <kbd>↑</kbd>/<kbd>↓</kbd> to move · <kbd>Space</kbd> to ready up</div>
 </div>
 <script>
-  const url = __WS_URL__;
+  const settings = __PONG_SETTINGS__;
+  const socketUrl = settings.serverUrl.replace(/\/+$/, "") + "/?" + new URLSearchParams({ name: settings.name, room: settings.room });
+
   const canvas = document.getElementById("board");
   const ctx = canvas.getContext("2d");
   const statusEl = document.getElementById("status");
   const playerEls = { left: document.getElementById("left-player"), right: document.getElementById("right-player") };
   const keyMap = { w: "up", W: "up", ArrowUp: "up", s: "down", S: "down", ArrowDown: "down" };
+  const colors = { bg: "#0e1117", line: "#30363d", text: "#e6edf3", you: "#4cc2ff" };
 
-  let config = { width: 800, height: 500, paddle_width: 12, paddle_height: 90, ball_size: 12 };
+  let board = { width: 800, height: 500, paddle_width: 12, paddle_height: 90, ball_size: 12 };
   let socket = null;
   let side = null;
   let state = null;
@@ -81,34 +90,35 @@
   const pressed = new Set();
 
   function connect() {
-    socket = new WebSocket(url);
-    socket.onmessage = (event) => {
-      const message = JSON.parse(event.data);
-      if (message.type === "welcome") {
-        side = message.side;
-        config = message.config;
-        canvas.width = config.width;
-        canvas.height = config.height;
-      } else if (message.type === "state") {
-        const wasPlaying = state && state.status === "playing";
-        state = message;
-        if (!wasPlaying && state.status === "playing") {
-          sent = "none";
-          syncDirection();
-        }
-      } else if (message.type === "error") {
-        fatal = message.message;
-      }
-      renderHud();
-    };
+    socket = new WebSocket(socketUrl);
+    socket.onmessage = (event) => handleMessage(JSON.parse(event.data));
     socket.onclose = () => {
       socket = null;
       if (!fatal) fatal = "Disconnected from the game server";
       renderHud();
     };
     socket.onerror = () => {
-      if (!fatal) fatal = "Could not reach the game server at " + url.split("?")[0];
+      if (!fatal) fatal = "Could not reach the game server at " + settings.serverUrl;
     };
+  }
+
+  function handleMessage(message) {
+    if (message.type === "welcome") {
+      side = message.side;
+      board = message.config;
+      canvas.width = board.width;
+      canvas.height = board.height;
+    } else if (message.type === "state") {
+      const wasPlaying = state && state.status === "playing";
+      state = message;
+      if (!wasPlaying && state.status === "playing") {
+        sent = "none";
+        syncDirection();
+      }
+    } else if (message.type === "error") {
+      fatal = message.message;
+    }
+    renderHud();
   }
 
   function send(input) {
@@ -151,18 +161,30 @@
   window.addEventListener("blur", () => { pressed.clear(); syncDirection(); });
   canvas.addEventListener("click", () => canvas.focus());
 
-  function playerLabel(which) {
+  function renderPlayer(which) {
+    const el = playerEls[which];
+    el.replaceChildren();
     const player = state && state.players[which];
-    if (!player) return "<span style='color:var(--muted)'>Waiting for player…</span>";
-    const name = escapeHtml(player.name) + (which === side ? " (you)" : "");
-    const showReady = state.status === "ready_check" || state.status === "finished";
-    const ready = showReady ? (player.ready ? " <span class='ready'>✓ ready</span>" : " <span style='color:var(--muted)'>not ready</span>") : "";
-    return "<span class='" + (which === side ? "you" : "") + "'>" + name + "</span>" + ready;
+    if (!player) {
+      el.append(span("Waiting for player…", "muted"));
+      return;
+    }
+    el.append(span(player.name + (which === side ? " (you)" : ""), which === side ? "you" : ""));
+    if (state.status === "ready_check" || state.status === "finished") {
+      el.append(" ", player.ready ? span("✓ ready", "ready") : span("not ready", "muted"));
+    }
+  }
+
+  function span(text, className) {
+    const el = document.createElement("span");
+    el.textContent = text;
+    if (className) el.className = className;
+    return el;
   }
 
   function statusText() {
     if (fatal) return fatal;
-    if (!state) return "Connecting…";
+    if (!state) return "Connecting to room " + settings.room + "…";
     const game = state.game;
     if (state.status === "waiting") return "Waiting for an opponent · room " + state.room;
     if (state.status === "ready_check") return "Press Space when ready";
@@ -172,65 +194,75 @@
       return who + (game.forfeited ? " (forfeit)" : "") + " · Space for a rematch";
     }
     if (game && game.serve_timer > 0) return "Serve in " + Math.ceil(game.serve_timer);
-    return "First to " + (game ? game.winning_score : "?");
+    return "First to " + game.winning_score;
   }
 
   function renderHud() {
-    playerEls.left.innerHTML = playerLabel("left");
-    playerEls.right.innerHTML = playerLabel("right");
+    renderPlayer("left");
+    renderPlayer("right");
     statusEl.textContent = statusText();
   }
 
-  function escapeHtml(text) {
-    return String(text).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-  }
-
-  function draw() {
-    const { width, height, paddle_width, paddle_height, ball_size } = config;
-    ctx.fillStyle = "#0e1117";
-    ctx.fillRect(0, 0, width, height);
-
-    ctx.strokeStyle = "#30363d";
+  function drawCourt() {
+    ctx.fillStyle = colors.bg;
+    ctx.fillRect(0, 0, board.width, board.height);
+    ctx.strokeStyle = colors.line;
     ctx.lineWidth = 4;
     ctx.setLineDash([14, 14]);
     ctx.beginPath();
-    ctx.moveTo(width / 2, 0);
-    ctx.lineTo(width / 2, height);
+    ctx.moveTo(board.width / 2, 0);
+    ctx.lineTo(board.width / 2, board.height);
     ctx.stroke();
     ctx.setLineDash([]);
+  }
 
-    const game = state && state.game;
-    const scores = game ? [game.paddles.left.score, game.paddles.right.score] : [0, 0];
-    ctx.fillStyle = "#30363d";
+  function drawScore(game) {
+    const left = game ? game.paddles.left.score : 0;
+    const right = game ? game.paddles.right.score : 0;
+    ctx.fillStyle = colors.line;
     ctx.font = "bold 72px ui-monospace, Menlo, monospace";
     ctx.textAlign = "center";
     ctx.textBaseline = "top";
-    ctx.fillText(scores[0], width / 4, 24);
-    ctx.fillText(scores[1], (width * 3) / 4, 24);
+    ctx.fillText(left, board.width / 4, 24);
+    ctx.fillText(right, (board.width * 3) / 4, 24);
+  }
 
+  function drawPaddles(game) {
+    const startY = (board.height - board.paddle_height) / 2;
     const paddles = game ? game.paddles : {
-      left: { x: 24, y: (height - paddle_height) / 2 },
-      right: { x: width - 24 - paddle_width, y: (height - paddle_height) / 2 },
+      left: { x: 24, y: startY },
+      right: { x: board.width - 24 - board.paddle_width, y: startY },
     };
     for (const which of ["left", "right"]) {
-      ctx.fillStyle = which === side ? "#4cc2ff" : "#e6edf3";
-      ctx.fillRect(paddles[which].x, paddles[which].y, paddle_width, paddle_height);
+      ctx.fillStyle = which === side ? colors.you : colors.text;
+      ctx.fillRect(paddles[which].x, paddles[which].y, board.paddle_width, board.paddle_height);
     }
+  }
 
-    if (game && !game.winner) {
-      ctx.fillStyle = "#e6edf3";
-      ctx.fillRect(game.ball.x, game.ball.y, ball_size, ball_size);
-    }
+  function drawBall(game) {
+    if (!game || game.winner) return;
+    ctx.fillStyle = colors.text;
+    ctx.fillRect(game.ball.x, game.ball.y, board.ball_size, board.ball_size);
+  }
 
-    if (fatal || !state || state.status !== "playing") {
-      ctx.fillStyle = "rgba(14, 17, 23, 0.55)";
-      ctx.fillRect(0, 0, width, height);
-      ctx.fillStyle = "#e6edf3";
-      ctx.font = "600 26px ui-sans-serif, system-ui, sans-serif";
-      ctx.textBaseline = "middle";
-      ctx.fillText(statusText(), width / 2, height / 2);
-    }
+  function drawOverlay() {
+    if (!fatal && state && state.status === "playing") return;
+    ctx.fillStyle = "rgba(14, 17, 23, 0.55)";
+    ctx.fillRect(0, 0, board.width, board.height);
+    ctx.fillStyle = colors.text;
+    ctx.font = "600 26px ui-sans-serif, system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(statusText(), board.width / 2, board.height / 2);
+  }
 
+  function draw() {
+    const game = state && state.game;
+    drawCourt();
+    drawScore(game);
+    drawPaddles(game);
+    drawBall(game);
+    drawOverlay();
     requestAnimationFrame(draw);
   }
 

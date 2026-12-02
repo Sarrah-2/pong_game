@@ -96,6 +96,24 @@ class LobbyTest(unittest.TestCase):
         self.app.run(timeout=30)
         self.assertEqual(self.app.session_state["room"], "OPEN")
 
+    def game_frames(self):
+        return [element.proto.srcdoc for element in self.app.get("iframe")]
+
+    def test_lobby_does_not_embed_the_game(self):
+        self.assertEqual(self.game_frames(), [])
+
+    def test_game_component_is_embedded_after_joining(self):
+        self.set_name("Alice")
+        self.button("Create room").click()
+        self.app.run(timeout=30)
+        [html] = self.game_frames()
+        room = self.app.session_state["room"]
+        self.assertIn('<canvas id="board"', html)
+        self.assertIn(f'"room": "{room}"', html)
+        self.assertIn('"name": "Alice"', html)
+        self.assertIn('"serverUrl": "ws://', html)
+        self.assertNotIn("__PONG_SETTINGS__", html)
+
     def test_leave_room_returns_to_lobby_and_keeps_name(self):
         self.set_name("Alice")
         self.button("Create room").click()

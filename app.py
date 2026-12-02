@@ -1,7 +1,6 @@
 import json
 import os
 from pathlib import Path
-from urllib.parse import urlencode
 
 import streamlit as st
 import streamlit.components.v1 as components
@@ -10,7 +9,7 @@ import db
 from protocol import NAME_MAX_LENGTH, ROOM_CODE_LENGTH, generate_room_code, normalize_name, normalize_room
 
 SERVER_URL = os.environ.get("PONG_SERVER_URL", "ws://localhost:8765")
-CLIENT_TEMPLATE = Path(__file__).resolve().with_name("client.html")
+GAME_COMPONENT = Path(__file__).resolve().parent / "components" / "game.html"
 BOARD_HEIGHT = 640
 CREATE_ATTEMPTS = 20
 NAME_HINT = f"Names are 1-{NAME_MAX_LENGTH} characters: letters, numbers, spaces, - and _."
@@ -88,10 +87,10 @@ def render_lobby():
                     st.error(error)
 
 
-def render_client(name, room):
-    url = f"{SERVER_URL}/?{urlencode({'name': name, 'room': room})}"
-    html = CLIENT_TEMPLATE.read_text(encoding="utf-8").replace("__WS_URL__", json.dumps(url))
-    components.html(html, height=BOARD_HEIGHT)
+def build_game_html(name, room, server_url=SERVER_URL):
+    settings = json.dumps({"serverUrl": server_url, "room": room, "name": name})
+    settings = settings.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
+    return GAME_COMPONENT.read_text(encoding="utf-8").replace("__PONG_SETTINGS__", settings)
 
 
 def render_game():
@@ -102,7 +101,7 @@ def render_game():
     if action.button("Leave room", width="stretch"):
         del st.session_state["room"]
         st.rerun()
-    render_client(name, room)
+    components.html(build_game_html(name, room), height=BOARD_HEIGHT)
 
 
 def render_stats():

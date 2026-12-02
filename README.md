@@ -64,7 +64,7 @@ To play across machines, run the server with `PONG_HOST=0.0.0.0` and start Strea
 | `db.py` | SQLite access for `players`, `rooms`, `matches` |
 | `protocol.py` | Shared input names and name/room validation |
 | `app.py` | Streamlit UI |
-| `client.html` | Browser game client embedded by Streamlit |
+| `components/game.html` | Canvas game client embedded by Streamlit after joining: connects with the room code and name, sends up/down keys, draws ball, paddles and score |
 | `tests/` | pytest suite for game logic, database, protocol and lobby |
 
 ## Tests
