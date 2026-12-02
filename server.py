@@ -87,10 +87,6 @@ class PongServer:
             await reject(websocket, POLICY_VIOLATION, error)
             return
         try:
-            room = self.rooms.get(code)
-            if room is None:
-                room = Room(code, db.create_room(code))
-                self.rooms[code] = room
             joined = db.join_room(code, name)
         except db.RoomFullError as exc:
             await reject(websocket, TRY_AGAIN_LATER, str(exc))
@@ -98,6 +94,10 @@ class PongServer:
         except db.RoomError as exc:
             await reject(websocket, POLICY_VIOLATION, str(exc))
             return
+        room = self.rooms.get(code)
+        if room is None:
+            room = Room(code, joined["room_id"])
+            self.rooms[code] = room
         side = joined["side"]
         room.seats[side] = Seat(websocket, joined["player_id"], name)
         log.info("%s joined room %s as %s", name, code, side)

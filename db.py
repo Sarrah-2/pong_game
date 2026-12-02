@@ -109,6 +109,22 @@ def _room(conn, code):
     return conn.execute("SELECT * FROM rooms WHERE code = ?", (code,)).fetchone()
 
 
+def get_room(code, path=None):
+    with reader(path) as conn:
+        row = conn.execute(
+            """
+            SELECT r.id AS id, r.code AS code, r.status AS status,
+                   lp.name AS left_player, rp.name AS right_player
+            FROM rooms r
+            LEFT JOIN players lp ON lp.id = r.left_player_id
+            LEFT JOIN players rp ON rp.id = r.right_player_id
+            WHERE r.code = ?
+            """,
+            (code,),
+        ).fetchone()
+        return dict(row) if row is not None else None
+
+
 def get_or_create_player(name, path=None):
     with transaction(path) as conn:
         return _player_id(conn, name)

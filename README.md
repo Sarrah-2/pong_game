@@ -28,7 +28,11 @@ python server.py
 streamlit run app.py
 ```
 
-Open the Streamlit URL in two browser windows (or on two machines), enter different names and the same room code, click the board, and press **Space** in both windows to start.
+Open the Streamlit URL in two browser windows (or on two machines):
+
+1. In the first window, enter your name and click **Create room**. You get a random 4-letter room code.
+2. In the second window, enter a different name and either type the code under **Join a room** or click **Join** next to the room in the waiting list.
+3. Click the board and press **Space** in both windows to start.
 
 ## Controls
 
