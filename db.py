@@ -125,6 +125,10 @@ def get_room(code, path=None):
         return dict(row) if row is not None else None
 
 
+def _sql_limit(limit):
+    return -1 if limit is None else limit
+
+
 def get_or_create_player(name, path=None):
     with transaction(path) as conn:
         return _player_id(conn, name)
@@ -243,7 +247,7 @@ def get_leaderboard(limit=10, path=None):
             ORDER BY wins DESC, losses ASC, points_for - points_against DESC, p.name ASC
             LIMIT ?
             """,
-            (limit,),
+            (_sql_limit(limit),),
         ).fetchall()
         return [dict(row) for row in rows]
 
@@ -266,7 +270,7 @@ def open_rooms(limit=10, path=None):
         return [dict(row) for row in rows]
 
 
-def recent_matches(limit=10, path=None):
+def recent_matches(limit=10, player=None, path=None):
     with reader(path) as conn:
         rows = conn.execute(
             """
@@ -285,9 +289,10 @@ def recent_matches(limit=10, path=None):
             JOIN players lp ON lp.id = m.left_player_id
             JOIN players rp ON rp.id = m.right_player_id
             JOIN players wp ON wp.id = m.winner_id
+            WHERE ? IS NULL OR lp.name = ? OR rp.name = ?
             ORDER BY m.id DESC
             LIMIT ?
             """,
-            (limit,),
+            (player, player, player, _sql_limit(limit)),
         ).fetchall()
         return [dict(row, forfeit=bool(row["forfeit"])) for row in rows]

@@ -162,6 +162,22 @@ class MatchTest(DatabaseTestCase):
         self.assertEqual(len(db.get_leaderboard(path=self.path)), 2)
         self.assertEqual([row["name"] for row in db.get_leaderboard(limit=1, path=self.path)], ["Alice"])
 
+    def test_leaderboard_without_limit_returns_everyone(self):
+        for index in range(12):
+            other = db.get_or_create_player(f"P{index}", self.path)
+            db.save_match(self.room_id, self.alice, other, 7, 0, self.alice, path=self.path)
+        self.assertEqual(len(db.get_leaderboard(path=self.path)), 10)
+        self.assertEqual(len(db.get_leaderboard(limit=None, path=self.path)), 13)
+
+    def test_recent_matches_filtered_by_player(self):
+        carol = db.get_or_create_player("Carol", self.path)
+        db.save_match(self.room_id, self.alice, self.bob, 7, 1, self.alice, path=self.path)
+        db.save_match(self.room_id, self.bob, carol, 7, 2, self.bob, path=self.path)
+        self.assertEqual(len(db.recent_matches(player="Bob", path=self.path)), 2)
+        self.assertEqual([m["winner"] for m in db.recent_matches(player="Carol", path=self.path)], ["Bob"])
+        self.assertEqual(db.recent_matches(player="Nobody", path=self.path), [])
+        self.assertEqual(len(db.recent_matches(limit=None, path=self.path)), 2)
+
     def test_recent_matches_newest_first(self):
         db.save_match(self.room_id, self.alice, self.bob, 5, 3, self.alice, path=self.path)
         db.save_match(self.room_id, self.alice, self.bob, 0, 2, self.bob, forfeit=True, path=self.path)

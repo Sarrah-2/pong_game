@@ -11,6 +11,7 @@ from protocol import NAME_MAX_LENGTH, ROOM_CODE_LENGTH, generate_room_code, norm
 SERVER_URL = os.environ.get("PONG_SERVER_URL", "ws://localhost:8765")
 GAME_COMPONENT = Path(__file__).resolve().parent / "components" / "game.html"
 BOARD_HEIGHT = 640
+LEADERBOARD_PAGE = "views/leaderboard.py"
 CREATE_ATTEMPTS = 20
 NAME_HINT = f"Names are 1-{NAME_MAX_LENGTH} characters: letters, numbers, spaces, - and _."
 
@@ -75,6 +76,8 @@ def render_lobby():
                 if error:
                     st.error(error)
 
+    st.page_link(LEADERBOARD_PAGE, label="See the leaderboard", icon="🏆")
+
     waiting = db.open_rooms()
     if waiting:
         st.subheader("Rooms waiting for a player")
@@ -101,35 +104,30 @@ def render_game():
     if action.button("Leave room", width="stretch"):
         del st.session_state["room"]
         st.rerun()
+    st.caption("Switching to another page disconnects you from the room and forfeits a match in progress.")
+    try:
+        db.create_room(room)
+    except db.RoomExistsError:
+        pass
     components.html(build_game_html(name, room), height=BOARD_HEIGHT)
 
 
-def render_stats():
-    board, recent = st.tabs(["Leaderboard", "Recent matches"])
-    with board:
-        rows = db.get_leaderboard()
-        if rows:
-            st.dataframe(rows, hide_index=True, width="stretch")
-        else:
-            st.info("No matches played yet.")
-    with recent:
-        rows = db.recent_matches()
-        if rows:
-            st.dataframe(rows, hide_index=True, width="stretch")
-        else:
-            st.info("No matches played yet.")
-
-
-def main():
-    st.set_page_config(page_title="Multiplayer Pong", page_icon="🏓", layout="wide")
-    db.init_db()
+def play_page():
     st.title("🏓 Multiplayer Pong")
     if "room" in st.session_state:
         render_game()
     else:
         render_lobby()
-    st.divider()
-    render_stats()
+
+
+def main():
+    st.set_page_config(page_title="Multiplayer Pong", page_icon="🏓", layout="wide")
+    db.init_db()
+    pages = [
+        st.Page(play_page, title="Play", icon="🏓", default=True),
+        st.Page(LEADERBOARD_PAGE, title="Leaderboard", icon="🏆", url_path="leaderboard"),
+    ]
+    st.navigation(pages).run()
 
 
 main()

@@ -114,6 +114,18 @@ class LobbyTest(unittest.TestCase):
         self.assertIn('"serverUrl": "ws://', html)
         self.assertNotIn("__PONG_SETTINGS__", html)
 
+    def test_game_view_reopens_room_closed_while_away(self):
+        self.set_name("Alice")
+        self.button("Create room").click()
+        self.app.run(timeout=30)
+        code = self.app.session_state["room"]
+        db.set_room_status(db.get_room(code)["id"], "closed")
+        self.app.run(timeout=30)
+        self.assertEqual(db.get_room(code)["status"], "waiting")
+
+    def test_lobby_no_longer_shows_stats_tables(self):
+        self.assertEqual(len(self.app.dataframe), 0)
+
     def test_leave_room_returns_to_lobby_and_keeps_name(self):
         self.set_name("Alice")
         self.button("Create room").click()

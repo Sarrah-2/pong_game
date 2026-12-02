@@ -2,7 +2,7 @@
 
 Two-player online Pong built with Streamlit, a Python `websockets` game server, and SQLite.
 
-- **Streamlit** (`app.py`) serves the lobby, the embedded game board, a leaderboard, and recent matches.
+- **Streamlit** (`app.py`) has two pages: **Play** (lobby and the embedded game board) and **Leaderboard** (wins per player and recent matches).
 - **Game server** (`game_server.py`) is authoritative: it keeps rooms in memory, runs every match at 60 ticks per second, and sends the state to both players 30 times per second.
 - **SQLite** (`pong.db`) stores players, rooms, and match results only.
 
@@ -47,7 +47,7 @@ Open the Streamlit URL in two browser windows (or on two machines):
 - First to **7 points** wins.
 - Every match starts with a **3-second countdown**; after each point the ball is re-served after 1 second toward the player who conceded.
 - When a match ends, both players see the winner and final score. Press **Space** or click **Rematch**; the rematch starts once both players accept.
-- Every finished match (including rematches) is saved to the database and shows up in the Streamlit leaderboard and recent matches.
+- Every finished match (including rematches) is saved to the database and shows up on the **Leaderboard** page (use **Refresh** to pick up matches that just finished).
 - If a player leaves mid-match, the other player wins by forfeit, and that result is saved too.
 
 ## Configuration
@@ -69,7 +69,8 @@ To play across machines, run the server with `PONG_HOST=0.0.0.0` and start Strea
 | `game_server.py` | asyncio WebSocket server on port 8765: in-memory rooms, first player left / second right, 60 Hz game loop, 30 Hz state updates, match results |
 | `db.py` | SQLite access for `players`, `rooms`, `matches` |
 | `protocol.py` | Shared input names and name/room validation |
-| `app.py` | Streamlit UI |
+| `app.py` | Streamlit entry point: page navigation and the Play page (lobby, embedded game) |
+| `views/leaderboard.py` | Leaderboard page: summary, wins-per-player chart, standings table, recent matches filterable by player |
 | `components/game.html` | Canvas game client embedded by Streamlit after joining: connects with the room code and name, sends up/down keys, draws ball, paddles and score |
 | `tests/` | pytest suite for game logic, database, protocol and lobby |
 
