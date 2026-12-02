@@ -47,15 +47,6 @@ class Room:
     def is_empty(self):
         return not self.seats
 
-    def free_side(self):
-        for side in game.SIDES:
-            if side not in self.seats:
-                return side
-        return None
-
-    def has_name(self, name):
-        return any(seat.name.lower() == name.lower() for seat in self.seats.values())
-
     def status(self):
         if self.running:
             return "playing"
@@ -95,21 +86,20 @@ class PongServer:
         if error:
             await reject(websocket, POLICY_VIOLATION, error)
             return
-        room = self.rooms.get(code)
-        if room is not None and room.has_name(name):
-            await reject(websocket, POLICY_VIOLATION, f"{name} is already in room {code}")
+        try:
+            room = self.rooms.get(code)
+            if room is None:
+                room = Room(code, db.create_room(code))
+                self.rooms[code] = room
+            joined = db.join_room(code, name)
+        except db.RoomFullError as exc:
+            await reject(websocket, TRY_AGAIN_LATER, str(exc))
             return
-        if room is not None and room.free_side() is None:
-            await reject(websocket, TRY_AGAIN_LATER, f"Room {code} is full")
+        except db.RoomError as exc:
+            await reject(websocket, POLICY_VIOLATION, str(exc))
             return
-
-        player_id = db.get_or_create_player(name)
-        if room is None:
-            room = Room(code, db.get_or_create_room(code))
-            self.rooms[code] = room
-            db.set_room_status(room.room_id, "waiting")
-        side = room.free_side()
-        room.seats[side] = Seat(websocket, player_id, name)
+        side = joined["side"]
+        room.seats[side] = Seat(websocket, joined["player_id"], name)
         log.info("%s joined room %s as %s", name, code, side)
 
         try:
@@ -179,7 +169,7 @@ class PongServer:
     def finish_match(self, room):
         match = room.game
         players = room.match_players
-        match_id = db.record_match(
+        match_id = db.save_match(
             room.room_id,
             players[game.LEFT],
             players[game.RIGHT],
@@ -195,6 +185,7 @@ class PongServer:
         if seat is None:
             return
         log.info("%s left room %s", seat.name, room.code)
+        db.leave_room(room.room_id, seat.player_id)
         for remaining in room.seats.values():
             remaining.ready = False
         if room.running:
@@ -203,7 +194,6 @@ class PongServer:
         if room.is_empty:
             self.close_room(room)
         else:
-            db.set_room_status(room.room_id, "waiting")
             self.broadcast(room)
 
     def close_room(self, room):

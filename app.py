@@ -66,7 +66,7 @@ def render_game():
 def render_stats():
     board, recent = st.tabs(["Leaderboard", "Recent matches"])
     with board:
-        rows = db.leaderboard()
+        rows = db.get_leaderboard()
         if rows:
             st.dataframe(rows, hide_index=True, width="stretch")
         else:
