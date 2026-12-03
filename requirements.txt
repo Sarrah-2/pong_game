@@ -1,3 +1,4 @@
 streamlit>=1.46
 websockets>=12,<16
 pytest>=7
+watchdog
