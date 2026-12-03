@@ -1,5 +1,6 @@
 import json
 import os
+from html import escape
 from pathlib import Path
 
 import streamlit as st
@@ -9,20 +10,21 @@ import db
 from protocol import NAME_MAX_LENGTH, ROOM_CODE_LENGTH, generate_room_code, normalize_name, normalize_room
 
 SERVER_URL = os.environ.get("PONG_SERVER_URL", "ws://localhost:8765")
-GAME_COMPONENT = Path(__file__).resolve().parent / "components" / "game.html"
-BOARD_HEIGHT = 640
+ROOT = Path(__file__).resolve().parent
+GAME_COMPONENT = ROOT / "components" / "game.html"
+THEME_STYLESHEET = ROOT / "components" / "theme.css"
+BOARD_HEIGHT = 620
 LEADERBOARD_PAGE = "views/leaderboard.py"
 CREATE_ATTEMPTS = 20
 NAME_HINT = f"Names are 1-{NAME_MAX_LENGTH} characters: letters, numbers, spaces, - and _."
-PRIMARY_BUTTON_TEXT = "#0b1220"
-THEME_CSS = f"""<style>
-[data-testid="stBaseButton-primary"],
-[data-testid="stBaseButton-primaryFormSubmit"],
-[data-testid="stBaseButton-primary"] *,
-[data-testid="stBaseButton-primaryFormSubmit"] * {{
-  color: {PRIMARY_BUTTON_TEXT} !important;
-}}
-</style>"""
+INTRO = """<div class="intro">
+  <h1>Pong</h1>
+  <p>Two players, one room. Create a room, send the code to a friend, and play.</p>
+</div>"""
+
+
+def inject_theme():
+    st.html(f"<style>{THEME_STYLESHEET.read_text(encoding='utf-8')}</style>")
 
 
 def enter_room(name, code):
@@ -63,40 +65,58 @@ def join_room(raw_name, raw_code):
     enter_room(name, code)
 
 
-def render_lobby():
+def render_join_card():
     st.session_state.setdefault("name_input", st.session_state.get("name", ""))
-    st.text_input("Your name", key="name_input", max_chars=NAME_MAX_LENGTH, placeholder="e.g. Alice")
-    name = st.session_state.name_input
+    error = None
+    with st.container(key="lobby_form"):
+        st.text_input("Your name", key="name_input", max_chars=NAME_MAX_LENGTH, placeholder="e.g. Alice")
+        name = st.session_state.name_input
+        create_col, join_col = st.columns(2, gap="large")
+        with create_col:
+            st.markdown("**New room**")
+            st.caption(f"You get a {ROOM_CODE_LENGTH}-letter code to send to your opponent.")
+            if st.button("Create room", type="primary", width="stretch"):
+                error = create_room(name)
+        with join_col:
+            st.markdown("**Join a room**")
+            st.caption("Type the code your opponent sent you.")
+            with st.form("join_form", border=False):
+                code_col, button_col = st.columns([3, 2], gap="small")
+                code = code_col.text_input("Room code", max_chars=ROOM_CODE_LENGTH, placeholder="ABCD", label_visibility="collapsed")
+                if button_col.form_submit_button("Join room", width="stretch"):
+                    error = join_room(name, code)
+        if error:
+            st.error(error)
+    return name
 
-    create_col, join_col = st.columns(2, gap="large")
-    with create_col:
-        st.subheader("Create a room")
-        st.caption(f"Get a {ROOM_CODE_LENGTH}-letter code to share with a friend.")
-        if st.button("Create room", type="primary", width="stretch"):
-            error = create_room(name)
-            if error:
-                st.error(error)
-    with join_col:
-        st.subheader("Join a room")
-        with st.form("join_form", border=False):
-            code = st.text_input("Room code", max_chars=ROOM_CODE_LENGTH, placeholder="ABCD")
-            if st.form_submit_button("Join room", width="stretch"):
-                error = join_room(name, code)
-                if error:
-                    st.error(error)
 
-    st.page_link(LEADERBOARD_PAGE, label="See the leaderboard", icon="🏆")
-
+def render_open_rooms(name):
     waiting = db.open_rooms()
-    if waiting:
-        st.subheader("Rooms waiting for a player")
+    if not waiting:
+        return
+    error = None
+    with st.container(key="open_rooms"):
+        st.markdown("**Open rooms**")
         for room in waiting:
-            label, action = st.columns([4, 1], vertical_alignment="center")
-            label.markdown(f"**`{room['code']}`** · {room['waiting_player']} is waiting")
-            if action.button("Join", key=f"join_{room['code']}", width="stretch"):
-                error = join_room(name, room["code"])
-                if error:
-                    st.error(error)
+            with st.container(key=f"room_{room['code']}"):
+                label, action = st.columns([4, 1], vertical_alignment="center")
+                with label:
+                    st.html(
+                        f'<div class="room-row"><code>{escape(room["code"])}</code>'
+                        f'<span>{escape(room["waiting_player"])} is waiting</span></div>'
+                    )
+                if action.button("Join", key=f"join_{room['code']}", width="stretch"):
+                    error = join_room(name, room["code"])
+        if error:
+            st.error(error)
+
+
+def render_lobby():
+    st.html(INTRO)
+    name = render_join_card()
+    render_open_rooms(name)
+    with st.container(key="lobby_links"):
+        st.page_link(LEADERBOARD_PAGE, label="See the leaderboard")
 
 
 def build_game_html(name, room, server_url=SERVER_URL):
@@ -108,21 +128,26 @@ def build_game_html(name, room, server_url=SERVER_URL):
 def render_game():
     name = st.session_state.name
     room = st.session_state.room
-    info, action = st.columns([4, 1], vertical_alignment="center")
-    info.markdown(f"Playing as **{name}** · room code **`{room}`** (share it with your opponent)")
-    if action.button("Leave room", width="stretch"):
-        del st.session_state["room"]
-        st.rerun()
-    st.caption("Switching to another page disconnects you from the room and forfeits a match in progress.")
+    with st.container(key="game_bar"):
+        info, action = st.columns([4, 1], vertical_alignment="center")
+        with info:
+            st.html(
+                f'<div class="room-bar"><span class="room-label">Room</span><code class="room-code">{escape(room)}</code>'
+                f'<span class="room-note">You are <strong>{escape(name)}</strong>. Send this code to your opponent.</span></div>'
+            )
+        if action.button("Leave room", width="stretch"):
+            del st.session_state["room"]
+            st.rerun()
     try:
         db.create_room(room)
     except db.RoomExistsError:
         pass
-    components.html(build_game_html(name, room), height=BOARD_HEIGHT)
+    with st.container(key="game_frame"):
+        components.html(build_game_html(name, room), height=BOARD_HEIGHT)
+    st.caption("Leaving this page disconnects you from the room and forfeits a match in progress.")
 
 
 def play_page():
-    st.title("🏓 Multiplayer Pong")
     if "room" in st.session_state:
         render_game()
     else:
@@ -130,14 +155,14 @@ def play_page():
 
 
 def main():
-    st.set_page_config(page_title="Multiplayer Pong", page_icon="🏓", layout="wide")
-    st.html(THEME_CSS)
+    st.set_page_config(page_title="Pong", page_icon="🏓", layout="wide")
+    inject_theme()
     db.init_db()
     pages = [
-        st.Page(play_page, title="Play", icon="🏓", default=True),
-        st.Page(LEADERBOARD_PAGE, title="Leaderboard", icon="🏆", url_path="leaderboard"),
+        st.Page(play_page, title="Play", default=True),
+        st.Page(LEADERBOARD_PAGE, title="Leaderboard", url_path="leaderboard"),
     ]
-    st.navigation(pages).run()
+    st.navigation(pages, position="top").run()
 
 
 main()
