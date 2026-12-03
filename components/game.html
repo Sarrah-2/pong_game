@@ -147,6 +147,10 @@
   ];
   const activeStatuses = new Set(["countdown", "playing"]);
   const readyStatuses = new Set(["ready_check", "finished"]);
+  const RENDER_DELAY_MS = 50;
+  const MAX_SNAPSHOTS = 10;
+  const SNAP_DISTANCE = 60;
+  const snapshots = [];
 
   let board = { width: 800, height: 500, paddle_width: 12, paddle_height: 90, ball_size: 12 };
   let socket = null;
@@ -181,6 +185,7 @@
     } else if (message.type === "state") {
       const wasActive = state && activeStatuses.has(state.status);
       state = message;
+      rememberSnapshot(message);
       if (opponent()) departure = null;
       if (!wasActive && activeStatuses.has(state.status)) {
         sent = "none";
@@ -365,6 +370,43 @@
     return { lines };
   }
 
+  function rememberSnapshot(message) {
+    if (!message.game || !activeStatuses.has(message.status)) {
+      snapshots.length = 0;
+      return;
+    }
+    snapshots.push({ time: performance.now(), game: message.game });
+    if (snapshots.length > MAX_SNAPSHOTS) snapshots.shift();
+  }
+
+  function lerp(from, to, amount) {
+    return from + (to - from) * amount;
+  }
+
+  function blend(from, to, amount) {
+    const jumped = Math.abs(to.ball.x - from.ball.x) > SNAP_DISTANCE || Math.abs(to.ball.y - from.ball.y) > SNAP_DISTANCE;
+    const ball = jumped ? from.ball : { x: lerp(from.ball.x, to.ball.x, amount), y: lerp(from.ball.y, to.ball.y, amount) };
+    const paddles = {};
+    for (const which of ["left", "right"]) {
+      paddles[which] = { ...from.paddles[which], y: lerp(from.paddles[which].y, to.paddles[which].y, amount) };
+    }
+    return { ...from, paddles, ball };
+  }
+
+  function displayedGame(now) {
+    const latest = state && state.game;
+    if (snapshots.length < 2) return latest;
+    const renderTime = now - RENDER_DELAY_MS;
+    if (renderTime >= snapshots[snapshots.length - 1].time) return latest;
+    let next = snapshots.length - 1;
+    while (next > 0 && snapshots[next - 1].time > renderTime) next -= 1;
+    if (next === 0) return snapshots[0].game;
+    const from = snapshots[next - 1];
+    const to = snapshots[next];
+    const span = to.time - from.time;
+    return blend(from.game, to.game, span > 0 ? (renderTime - from.time) / span : 1);
+  }
+
   function glow(color, blur) {
     ctx.shadowColor = color;
     ctx.shadowBlur = blur;
@@ -466,7 +508,7 @@
   }
 
   function draw(now) {
-    const game = state && state.game;
+    const game = displayedGame(performance.now());
     drawCourt();
     drawScore(game);
     drawPaddles(game);
