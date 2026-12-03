@@ -14,6 +14,15 @@ BOARD_HEIGHT = 640
 LEADERBOARD_PAGE = "views/leaderboard.py"
 CREATE_ATTEMPTS = 20
 NAME_HINT = f"Names are 1-{NAME_MAX_LENGTH} characters: letters, numbers, spaces, - and _."
+PRIMARY_BUTTON_TEXT = "#0b1220"
+THEME_CSS = f"""<style>
+[data-testid="stBaseButton-primary"],
+[data-testid="stBaseButton-primaryFormSubmit"],
+[data-testid="stBaseButton-primary"] *,
+[data-testid="stBaseButton-primaryFormSubmit"] * {{
+  color: {PRIMARY_BUTTON_TEXT} !important;
+}}
+</style>"""
 
 
 def enter_room(name, code):
@@ -122,6 +131,7 @@ def play_page():
 
 def main():
     st.set_page_config(page_title="Multiplayer Pong", page_icon="🏓", layout="wide")
+    st.html(THEME_CSS)
     db.init_db()
     pages = [
         st.Page(play_page, title="Play", icon="🏓", default=True),

@@ -4,12 +4,15 @@
 <meta charset="utf-8">
 <style>
   :root {
-    --bg: #000;
-    --screen: #050805;
-    --phosphor: #e8ffe8;
-    --dim: #6b8a6b;
-    --line: #1f3a1f;
-    --you: #39ff6a;
+    --bg: #070c16;
+    --screen: #0b1220;
+    --phosphor: #e2e8f0;
+    --dim: #64748b;
+    --line: #1e293b;
+    --you: #38bdf8;
+    --left: #38bdf8;
+    --right: #fb923c;
+    --on-accent: #0b1220;
     --font: "Courier New", ui-monospace, Menlo, Consolas, monospace;
   }
   * { box-sizing: border-box; }
@@ -26,9 +29,9 @@
     margin: 0 auto;
     padding: 6px 12px 0;
     background: var(--bg);
-    border: 2px solid #1a1a1a;
+    border: 2px solid var(--line);
     border-radius: 14px;
-    box-shadow: inset 0 0 0 4px #0b0b0b;
+    box-shadow: inset 0 0 0 4px var(--screen);
   }
   #hud {
     display: grid;
@@ -41,7 +44,9 @@
   }
   #right-player { text-align: right; }
   #status { color: var(--dim); text-align: center; white-space: nowrap; }
-  .you { color: var(--you); text-shadow: 0 0 6px rgba(57, 255, 106, 0.6); }
+  .left { color: var(--left); }
+  .right { color: var(--right); }
+  .you { text-shadow: 0 0 6px currentColor; }
   .muted { color: var(--dim); }
   .ready { color: var(--you); }
   .screen {
@@ -50,7 +55,7 @@
     border-radius: 10px;
     overflow: hidden;
     background: var(--screen);
-    box-shadow: 0 0 24px rgba(57, 255, 106, 0.08);
+    box-shadow: 0 0 24px rgba(56, 189, 248, 0.08);
   }
   .screen:focus-within { border-color: var(--you); }
   .screen::after {
@@ -96,9 +101,9 @@
     border-radius: 2px;
     padding: 7px 16px;
     cursor: pointer;
-    text-shadow: 0 0 6px rgba(57, 255, 106, 0.6);
+    text-shadow: 0 0 6px rgba(56, 189, 248, 0.6);
   }
-  #action:hover:not(:disabled) { background: var(--you); color: #000; text-shadow: none; }
+  #action:hover:not(:disabled) { background: var(--you); color: var(--on-accent); text-shadow: none; }
   #action:disabled { color: var(--dim); border-color: var(--dim); text-shadow: none; cursor: default; }
   #action[hidden] { display: none; }
 </style>
@@ -126,7 +131,7 @@
   const actionEl = document.getElementById("action");
   const playerEls = { left: document.getElementById("left-player"), right: document.getElementById("right-player") };
   const keyMap = { w: "up", W: "up", ArrowUp: "up", s: "down", S: "down", ArrowDown: "down" };
-  const colors = { bg: "#050805", net: "#2c4a2c", text: "#e8ffe8", muted: "#6b8a6b", you: "#39ff6a", ready: "#39ff6a" };
+  const colors = { bg: "#0b1220", net: "#1e3a5f", text: "#e2e8f0", muted: "#64748b", you: "#38bdf8", ready: "#38bdf8", ball: "#ffffff", left: "#38bdf8", right: "#fb923c" };
   const font = '"Courier New", ui-monospace, Menlo, Consolas, monospace';
   const pixelDigits = [
     ["111", "101", "101", "101", "111"],
@@ -259,7 +264,7 @@
       el.append(span("Waiting for player…", "muted"));
       return;
     }
-    el.append(span(player.name + (which === side ? " (you)" : ""), which === side ? "you" : ""));
+    el.append(span(player.name + (which === side ? " (you)" : ""), which === side ? which + " you" : which));
     if (readyStatuses.has(state.status)) {
       el.append(" ", player.ready ? span("✓ ready", "ready") : span("not ready", "muted"));
     }
@@ -408,7 +413,7 @@
       right: { x: board.width - 24 - board.paddle_width, y: startY },
     };
     for (const which of ["left", "right"]) {
-      const color = which === side ? colors.you : colors.text;
+      const color = colors[which];
       glow(color, 14);
       ctx.fillStyle = color;
       ctx.fillRect(paddles[which].x, paddles[which].y, board.paddle_width, board.paddle_height);
@@ -418,8 +423,8 @@
 
   function drawBall(game) {
     if (!game || game.winner || state.status === "countdown") return;
-    glow(colors.text, 16);
-    ctx.fillStyle = colors.text;
+    glow(colors.ball, 16);
+    ctx.fillStyle = colors.ball;
     ctx.fillRect(game.ball.x, game.ball.y, board.ball_size, board.ball_size);
     ctx.shadowBlur = 0;
   }
@@ -427,7 +432,7 @@
   function drawOverlay(now) {
     const content = overlay();
     if (!content) return;
-    ctx.fillStyle = "rgba(0, 0, 0, " + (content.dim === undefined ? 0.72 : content.dim) + ")";
+    ctx.fillStyle = "rgba(5, 9, 18, " + (content.dim === undefined ? 0.72 : content.dim) + ")";
     ctx.fillRect(0, 0, board.width, board.height);
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
